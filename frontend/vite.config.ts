@@ -9,10 +9,8 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: [
-        'favicon.svg',
         'canteen-stock-logo.png',
-        'pwa-192.png',
-        'pwa-512.png',
+        'csm-app-icon.png',
       ],
       manifest: {
         name: 'CSM',
@@ -23,13 +21,8 @@ export default defineConfig({
         display: 'standalone',
         icons: [
           {
-            src: 'pwa-192.png',
-            sizes: '192x192',
-            type: 'image/png',
-          },
-          {
-            src: 'pwa-512.png',
-            sizes: '512x512',
+            src: 'csm-app-icon.png',
+            sizes: '1254x1254',
             type: 'image/png',
           },
         ],
