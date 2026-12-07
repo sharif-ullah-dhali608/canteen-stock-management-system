@@ -10,8 +10,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
       manifest: {
-        name: 'Canteen Stock Management System',
-        short_name: 'CanteenStock',
+        name: 'CSM',
+        short_name: 'CSM',
         description: 'Canteen Inventory & Stock Management System',
         theme_color: '#0f766e',
         background_color: '#ffffff',
