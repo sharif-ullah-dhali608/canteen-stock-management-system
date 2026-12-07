@@ -23,6 +23,7 @@ export default defineConfig({
             src: 'csm-app-icon.png',
             sizes: '1254x1254',
             type: 'image/png',
+            purpose: 'any maskable',
           },
         ],
       },
