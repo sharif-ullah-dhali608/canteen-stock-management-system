@@ -1,0 +1,52 @@
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { ProtectedRoute } from '@/components/common/ProtectedRoute';
+import { AppLayout } from '@/components/layout/AppLayout';
+import { AdjustmentsPage } from '@/features/adjustments/AdjustmentsPage';
+import { LoginPage } from '@/features/auth/LoginPage';
+import { CategoriesPage } from '@/features/categories/CategoriesPage';
+import { DashboardPage } from '@/features/dashboard/DashboardPage';
+import { ProductsPage } from '@/features/products/ProductsPage';
+import { PurchasesPage } from '@/features/purchases/PurchasesPage';
+import { ReportsPage } from '@/features/reports/ReportsPage';
+import { SettingsPage } from '@/features/settings/SettingsPage';
+import { StockCountsPage } from '@/features/stock-counts/StockCountsPage';
+import { StockPage } from '@/features/stock/StockPage';
+import { SuppliersPage } from '@/features/suppliers/SuppliersPage';
+import { UnitsPage } from '@/features/units/UnitsPage';
+import { UsersPage } from '@/features/users/UsersPage';
+
+export function AppRouter() {
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+
+      <Route element={<ProtectedRoute />}>
+        <Route element={<AppLayout />}>
+          <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/products" element={<ProductsPage />} />
+          <Route path="/stock" element={<StockPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+
+          <Route element={<ProtectedRoute allowedRoles={['admin', 'manager', 'stock_manager']} />}>
+            <Route path="/adjustments" element={<AdjustmentsPage />} />
+            <Route path="/stock-counts" element={<StockCountsPage />} />
+          </Route>
+
+          <Route element={<ProtectedRoute allowedRoles={['admin', 'manager']} />}>
+            <Route path="/suppliers" element={<SuppliersPage />} />
+            <Route path="/purchases" element={<PurchasesPage />} />
+            <Route path="/reports" element={<ReportsPage />} />
+          </Route>
+
+          <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
+            <Route path="/categories" element={<CategoriesPage />} />
+            <Route path="/units" element={<UnitsPage />} />
+            <Route path="/users" element={<UsersPage />} />
+          </Route>
+        </Route>
+      </Route>
+
+      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+    </Routes>
+  );
+}

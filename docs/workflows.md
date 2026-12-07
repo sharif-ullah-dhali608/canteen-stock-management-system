@@ -1,0 +1,74 @@
+# Inventory Workflows
+
+All workflow actions are performed by the backend API. The frontend does not write to MongoDB directly.
+
+## Product creation and opening stock
+
+1. An admin creates a product with SKU, category, unit, price, thresholds, and optional opening quantity.
+2. The service validates the category/unit and unique SKU.
+3. Product, initial balance, optional `opening_stock` movement, and audit record are written in one transaction.
+4. A zero opening quantity creates a zero balance but no movement.
+
+## Purchase lifecycle
+
+Current supported path:
+
+```text
+draft -> submitted -> received
+   \          \
+    \-----------> cancelled
+```
+
+1. An admin or manager creates a draft purchase with a supplier and one or more product items.
+2. The service calculates item subtotals and purchase totals. Draft creation does not change stock.
+3. The purchase can be edited only while it is a draft.
+4. A draft can be submitted. The current API has no purchase-approval endpoint, although the model permits an `approved` status.
+5. A submitted (or already-approved) purchase is received in a transaction. The service conditionally changes its status, increments each product balance, creates one `purchase_in` movement per item, and writes an audit record.
+6. A second receive attempt is rejected; the purchase status transition prevents duplicate receiving.
+7. Draft, submitted, and approved purchases can be cancelled; a received purchase cannot be cancelled by this route.
+
+## Manual stock-in
+
+1. Admin or stock manager submits product, positive quantity, reason, and optional reference/notes/idempotency key.
+2. The service validates the product and quantity.
+3. In a transaction it increments the balance, creates an immutable movement (`opening_stock` for the exact reason `Opening stock`, otherwise `stock_in`), and records an audit event.
+4. A repeated idempotency key reuses the recorded movement rather than applying the increment again.
+
+## Manual stock-out
+
+1. Admin or stock manager submits product, positive quantity, reason, and optional movement type, reference, notes, image URL, and idempotency key.
+2. A conditional update only decrements the balance if enough stock exists; otherwise the operation fails with `INSUFFICIENT_STOCK`.
+3. The transaction creates a `stock_out`, `damaged_out`, or `expired_out` movement and an audit record.
+4. A repeated idempotency key does not apply the decrement a second time.
+
+## Stock adjustment
+
+```text
+request -> pending -> approved
+                   \-> rejected
+```
+
+1. Admin or stock manager submits a desired quantity and reason.
+2. The service records the current quantity, requested quantity, and difference. The request does not change stock.
+3. Admin or manager reviews it. A requester cannot approve their own request.
+4. Approval runs transactionally: claim the pending request, verify stock has not changed since submission, apply the difference without making stock negative, create a corresponding adjustment movement, and write an audit event.
+5. A stale request or insufficient balance is rejected with a conflict; it must be resubmitted against the new balance.
+6. Rejection records reviewer, time, and optional review notes without changing stock.
+
+## Physical stock count
+
+```text
+draft -> submitted -> approved
+                    \-> rejected
+```
+
+1. Admin or stock manager creates a draft count, optionally with product IDs. Current system balances are captured for those products.
+2. The stock manager records physical quantities. Items can be added/updated only while the count is a draft.
+3. A non-empty count is submitted; no stock is changed at this stage.
+4. Admin or manager approves or rejects. A creator cannot approve their own count.
+5. Approval transactionally checks that each current balance still matches the recorded system quantity, applies the discrepancies, creates adjustment-in/out movements, and writes an audit event.
+6. If any product has changed since the count was recorded, the transaction fails rather than silently overwriting newer stock.
+
+## Audit and reporting
+
+Important service operations append audit records with the actor, action, entity, optional old/new values, and request reference. Stock movements form a separate immutable ledger. Dashboard and report endpoints read balances and movements; reports can return JSON or CSV where supported.
