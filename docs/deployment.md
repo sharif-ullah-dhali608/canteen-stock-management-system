@@ -72,4 +72,4 @@ Do not expose port 5001 publicly when Nginx can proxy to the loopback interface.
 
 The specification also supports static hosting such as Vercel/Cloudflare Pages for the frontend and a persistent Node.js service or VPS for the backend. Ensure the backend platform allows outbound MongoDB connections, supports long-running HTTP processes, and provides secure environment variables. Free plans may sleep or have quotas.
 
-For Vercel deployments, keep the repository root as the project root and use the checked-in `vercel.json` configuration. It installs and builds the `frontend` package and sends SPA routes to `index.html`. Set `VITE_API_BASE_URL` to the public backend API URL in Vercel environment variables before deploying.
+For Vercel deployments, set `VITE_API_BASE_URL` to the public backend API URL in Vercel environment variables before deploying. If the Vercel project root is the repository root, use the root `vercel.json`; if the project root is `frontend`, use `frontend/vercel.json` and configure the install/build commands as `npm ci` and `npm run build` with `dist` as the output directory. Both configurations route SPA paths to `index.html`.
