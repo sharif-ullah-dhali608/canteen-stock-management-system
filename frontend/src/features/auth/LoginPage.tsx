@@ -1,5 +1,4 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Boxes } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useNavigate } from 'react-router-dom';
@@ -75,10 +74,11 @@ export function LoginPage() {
       <div className="card w-full max-w-md bg-base-100 shadow-lg border border-base-300">
         <div className="card-body">
           <div className="flex flex-col items-center text-center mb-4">
-            <div className="p-3 rounded-xl bg-primary/10 text-primary mb-2">
-              <Boxes className="w-8 h-8" />
-            </div>
-            <h1 className="text-2xl font-bold">Canteen Stock Management</h1>
+            <img
+              src="/canteen-stock-logo.png"
+              alt="Canteen Stock Management System"
+              className="w-56 h-auto object-contain mb-2"
+            />
             <p className="text-sm text-base-content/60">Sign in to manage canteen inventory</p>
           </div>
 
