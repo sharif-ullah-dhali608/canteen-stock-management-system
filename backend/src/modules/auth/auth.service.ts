@@ -45,7 +45,7 @@ export async function registerUser(input: {
   }
 
   const passwordHash = await bcrypt.hash(input.password, 12);
-  // Public registration is always restricted to lowest-privilege 'cashier' role
+  // Registration is restricted to the lowest-privilege 'cashier' role.
   const user = await UserModel.create({
     fullName: input.fullName,
     email: input.email,

@@ -5,7 +5,7 @@
 - Passwords are hashed with bcrypt (12 rounds); password hashes and reset-token fields are excluded from normal user JSON.
 - Access and refresh tokens are signed with separate secrets. Refresh tokens are stored as SHA-256 hashes, rotated on refresh, and revocable on logout.
 - Protected API requests use Bearer access tokens. The authentication middleware verifies the token, reloads the user, and checks that the account is active.
-- Public registration always assigns the lowest-privilege `cashier` role. Administrative user and role changes are admin-only.
+- Account registration requires an authenticated admin and always assigns the lowest-privilege `cashier` role. Administrative user and role changes are admin-only.
 - Route-level RBAC is enforced in Express, with Zod validation on sensitive write requests.
 - Helmet adds HTTP security headers. CORS allows configured frontend origins and credentials.
 - Authentication endpoints apply a 20-request/15-minute limiter outside tests. The `/api/v1` API also has a 1,000-request/15-minute limiter outside tests.

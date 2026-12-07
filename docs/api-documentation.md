@@ -17,7 +17,7 @@
 | Method | Path | Access | Purpose |
 | --- | --- | --- | --- |
 | GET | `/health` | Public | API health and timestamp. |
-| POST | `/auth/register` | Public | Create a cashier account; role cannot be selected in the request. |
+| POST | `/auth/register` | Admin | Create a cashier account; role cannot be selected in the request. |
 | POST | `/auth/login` | Public, rate-limited | Authenticate and issue access/refresh tokens. |
 | POST | `/auth/refresh` | Public | Rotate a refresh token and issue new tokens. |
 | POST | `/auth/logout` | Public | Revoke the supplied refresh token. |

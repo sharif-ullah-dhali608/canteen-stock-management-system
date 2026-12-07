@@ -21,13 +21,27 @@ describe('Authentication & RBAC Security', () => {
     await bootstrapDatabase();
   });
 
-  it('prevents privilege escalation on public registration (always assigns cashier)', async () => {
-    const res = await request(app).post('/api/v1/auth/register').send({
+  it('restricts registration to admins and always assigns cashier', async () => {
+    const registration = {
       fullName: 'Test User',
       email: 'cashier@test.com',
       password: 'Password123!',
       role: 'admin',
+    };
+
+    const publicRes = await request(app)
+      .post('/api/v1/auth/register')
+      .send(registration);
+    expect(publicRes.status).toBe(401);
+
+    const adminLogin = await request(app).post('/api/v1/auth/login').send({
+      email: env.ADMIN_EMAIL,
+      password: env.ADMIN_PASSWORD,
     });
+    const res = await request(app)
+      .post('/api/v1/auth/register')
+      .set('Authorization', `Bearer ${adminLogin.body.data.accessToken}`)
+      .send(registration);
 
     expect(res.status).toBe(201);
     expect(res.body.success).toBe(true);
@@ -73,11 +87,18 @@ describe('Authentication & RBAC Security', () => {
     const unauthRes = await request(app).get('/api/v1/products');
     expect(unauthRes.status).toBe(401);
 
-    await request(app).post('/api/v1/auth/register').send({
-      fullName: 'Cashier One',
-      email: 'c1@test.com',
-      password: 'Password123!',
+    const adminLogin = await request(app).post('/api/v1/auth/login').send({
+      email: env.ADMIN_EMAIL,
+      password: env.ADMIN_PASSWORD,
     });
+    await request(app)
+      .post('/api/v1/auth/register')
+      .set('Authorization', `Bearer ${adminLogin.body.data.accessToken}`)
+      .send({
+        fullName: 'Cashier One',
+        email: 'c1@test.com',
+        password: 'Password123!',
+      });
 
     const loginRes = await request(app).post('/api/v1/auth/login').send({
       email: 'c1@test.com',

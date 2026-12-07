@@ -33,7 +33,7 @@ The `/roles` response is a descriptive role catalog. The actual enforcement is d
 
 ## Account creation and review rules
 
-- Public `/auth/register` ignores any submitted role and creates a `cashier`.
+- Admin-only `/auth/register` ignores any submitted role and creates a `cashier`.
 - Only an admin can create users through `/users` and change user roles/status.
 - Admin and manager can approve or reject adjustments and physical stock counts.
 - A requester cannot approve their own adjustment or stock-count session.

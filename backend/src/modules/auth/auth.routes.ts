@@ -2,6 +2,7 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { env } from '../../config/env';
 import { authenticate } from '../../middleware/auth.middleware';
+import { requireRoles } from '../../middleware/rbac.middleware';
 import { validate } from '../../middleware/validate.middleware';
 import * as authController from './auth.controller';
 import {
@@ -26,7 +27,13 @@ const authLimiter = rateLimit({
   },
 });
 
-router.post('/register', validate(registerSchema), authController.register);
+router.post(
+  '/register',
+  authenticate,
+  requireRoles('admin'),
+  validate(registerSchema),
+  authController.register,
+);
 router.post('/login', authLimiter, validate(loginSchema), authController.login);
 router.post('/refresh', validate(refreshSchema), authController.refresh);
 router.post('/logout', authController.logout);

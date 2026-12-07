@@ -18,7 +18,7 @@ The root scripts invoke the backend and frontend package scripts. Backend tests 
 
 `backend/tests/auth-rbac.test.ts` checks:
 
-- Public registration always assigns the cashier role and does not expose a password hash.
+- Admin-only registration always assigns the cashier role and does not expose a password hash.
 - Admin login, authenticated identity, refresh-token rotation, old-token rejection, and logout revocation.
 - Rejection of unauthenticated requests and forbidden cashier writes.
 
