@@ -75,9 +75,9 @@ export function LoginPage() {
         <div className="card-body">
           <div className="flex flex-col items-center text-center mb-4">
             <img
-              src="/canteen-stock-logo.png"
-              alt="Canteen Stock Management System"
-              className="w-56 h-auto object-contain mb-2"
+              src="/csm-app-icon.png"
+              alt="CSM"
+              className="h-32 w-32 object-contain mb-2"
             />
             <p className="text-sm text-base-content/60">Sign in to manage canteen inventory</p>
           </div>

@@ -122,11 +122,10 @@ export function AppLayout() {
             </label>
           </div>
           <div className="flex-1">
-            <img
-              src="/canteen-stock-logo.png"
-              alt="Canteen Stock Management System"
-              className="h-10 w-auto max-w-[120px] object-contain lg:hidden"
-            />
+            <div className="flex items-center gap-2 lg:hidden">
+              <img src="/csm-app-icon.png" alt="CSM" className="h-9 w-9 object-contain" />
+              <span className="font-bold">CSM</span>
+            </div>
           </div>
           <div className="flex-none flex items-center gap-3">
             <div className="text-right hidden sm:block">
@@ -148,12 +147,16 @@ export function AppLayout() {
       <aside className="drawer-side z-40 no-print">
         <label htmlFor="app-drawer" aria-label="Close sidebar" className="drawer-overlay" />
         <div className="w-64 min-h-full bg-base-100 border-r border-base-300 flex flex-col">
-          <div className="p-3 border-b border-base-300 flex justify-center">
+          <div className="p-4 border-b border-base-300 flex items-center gap-3">
             <img
-              src="/canteen-stock-logo.png"
-              alt="Canteen Stock Management System"
-              className="w-full max-w-[190px] h-auto object-contain"
+              src="/csm-app-icon.png"
+              alt="CSM"
+              className="h-12 w-12 object-contain"
             />
+            <div>
+              <div className="font-bold text-base leading-tight">Canteen Stock</div>
+              <div className="text-xs text-base-content/60">Inventory System</div>
+            </div>
           </div>
           <ul className="menu p-3 gap-1 flex-1">
             {visibleItems.map((item) => (
