@@ -15,6 +15,7 @@ import {
   UserX,
 } from 'lucide-react';
 import { FormEvent, useMemo, useState } from 'react';
+import { ImageDropzone } from '@/components/common/ImageDropzone';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { api, getErrorMessage } from '@/lib/api';
 import { ApiResponse, PaginatedResponse, User, UserRole } from '@/types';
@@ -323,50 +324,27 @@ export function UsersPage() {
 
           {/* Profile Image Upload + Live Preview */}
           <div className="sm:col-span-2 lg:col-span-12">
-            <div className="flex flex-wrap items-center gap-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-3">
-              <div className="flex h-12 w-12 flex-none items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-teal-500 to-emerald-600 text-xs font-bold text-white shadow-sm ring-2 ring-white">
-                {profileImage ? (
-                  <img src={profileImage} alt="Preview" className="h-full w-full object-cover" />
-                ) : (
-                  <span>{fullName.trim() ? fullName.trim().slice(0, 2).toUpperCase() : 'IMG'}</span>
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <label className="block text-xs font-bold uppercase tracking-wide text-slate-600">
-                  Profile Photo (Optional)
-                </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="file-input file-input-bordered file-input-xs mt-1 w-full max-w-xs rounded-lg"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    if (file.size > 1_000_000) {
-                      setErrorMsg('Image must be smaller than 1 MB');
-                      return;
-                    }
-                    const reader = new FileReader();
-                    reader.onload = () => {
-                      if (typeof reader.result === 'string') {
-                        setProfileImage(reader.result);
-                        setErrorMsg('');
-                      }
-                    };
-                    reader.readAsDataURL(file);
-                  }}
-                />
-              </div>
-              {profileImage && (
-                <button
-                  type="button"
-                  onClick={() => setProfileImage('')}
-                  className="btn btn-ghost btn-xs text-rose-500"
-                >
-                  Remove
-                </button>
-              )}
-            </div>
+            <ImageDropzone
+              imageUrl={profileImage}
+              fallbackText={fullName.trim() ? fullName.trim().slice(0, 2).toUpperCase() : 'IMG'}
+              title="Click to upload profile photo"
+              subtitle="Optional · PNG, JPG or WebP (max 1 MB)"
+              onFileSelect={(file) => {
+                if (file.size > 1_000_000) {
+                  setErrorMsg('Image must be smaller than 1 MB');
+                  return;
+                }
+                const reader = new FileReader();
+                reader.onload = () => {
+                  if (typeof reader.result === 'string') {
+                    setProfileImage(reader.result);
+                    setErrorMsg('');
+                  }
+                };
+                reader.readAsDataURL(file);
+              }}
+              onRemove={() => setProfileImage('')}
+            />
           </div>
         </div>
       </form>
