@@ -2,6 +2,67 @@
 @tailwind components;
 @tailwind utilities;
 
+@media (max-width: 640px) {
+  .drawer-content {
+    min-width: 0;
+    overflow-x: clip;
+  }
+
+  .drawer-content main {
+    padding: 0.875rem 0.75rem calc(0.875rem + env(safe-area-inset-bottom));
+  }
+
+  .drawer-content .card {
+    border-radius: 1rem;
+  }
+
+  .drawer-content .overflow-x-auto {
+    max-width: 100%;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+
+  .drawer-content .table {
+    width: max-content;
+    min-width: 100%;
+    font-size: 0.75rem;
+  }
+
+  .drawer-content .table :where(th, td) {
+    padding: 0.65rem 0.5rem;
+  }
+
+  .drawer-content input:not([type='checkbox']):not([type='radio']),
+  .drawer-content select,
+  .drawer-content textarea {
+    max-width: 100%;
+    font-size: 16px;
+  }
+
+  .drawer-content .modal-box {
+    width: calc(100vw - 1rem);
+    max-width: none;
+    max-height: calc(100svh - 1rem);
+    overflow-y: auto;
+    padding: 1rem;
+  }
+
+  .drawer-content .modal-action {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .drawer-content .modal-action .btn {
+    flex: 1 1 7rem;
+  }
+
+  .drawer-content .stats {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+
 @media print {
   .no-print {
     display: none !important;

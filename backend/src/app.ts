@@ -10,7 +10,9 @@ import adjustmentRoutes from './modules/adjustments/adjustment.routes';
 import auditLogRoutes from './modules/audit-logs/auditLog.routes';
 import authRoutes from './modules/auth/auth.routes';
 import categoryRoutes from './modules/categories/category.routes';
+import dailyBalanceRoutes from './modules/daily-balances/dailyBalance.routes';
 import dashboardRoutes from './modules/dashboard/dashboard.routes';
+import expenseRoutes from './modules/expenses/expense.routes';
 import productRoutes from './modules/products/product.routes';
 import purchaseRoutes from './modules/purchases/purchase.routes';
 import reportRoutes from './modules/reports/report.routes';
@@ -59,6 +61,8 @@ export function createApp() {
   app.use('/api/v1/dashboard', dashboardRoutes);
   app.use('/api/v1/products', productRoutes);
   app.use('/api/v1/categories', categoryRoutes);
+  app.use('/api/v1/expenses', expenseRoutes);
+  app.use('/api/v1/daily-balances', dailyBalanceRoutes);
   app.use('/api/v1/units', unitRoutes);
   app.use('/api/v1/suppliers', supplierRoutes);
   app.use('/api/v1/purchases', purchaseRoutes);

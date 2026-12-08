@@ -22,6 +22,7 @@ The backend uses four fixed roles: `admin`, `manager`, `stock_manager`, and `cas
 | Read/create/edit/submit stock counts | Yes | No for creation/edit; can read | Yes | No |
 | Approve/reject stock counts | Yes | Yes | No | No |
 | Reports | Yes | Yes | No | No |
+| Expenses and daily cash balances | Yes | Yes | No | No |
 | User administration | Yes | No | No | No |
 | Audit-log access | Yes | No | No | No |
 

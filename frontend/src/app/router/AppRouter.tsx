@@ -6,7 +6,15 @@ import { ForgotPasswordPage } from '@/features/auth/ForgotPasswordPage';
 import { LoginPage } from '@/features/auth/LoginPage';
 import { ResetPasswordPage } from '@/features/auth/ResetPasswordPage';
 import { CategoriesPage } from '@/features/categories/CategoriesPage';
+import { CashBalancePage } from '@/features/CashBalancePage/cashBalancePage';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
+import { AddExpensePage } from '@/features/expenses/AddExpensePage';
+import {
+  AddExpenseCategoryPage,
+  ExpenseCategoryListPage,
+} from '@/features/expenses/ExpenseCategoriesPage';
+import { ExpenseMonthlyReportPage } from '@/features/expenses/ExpenseMonthlyReportPage';
+import { ExpensesListPage } from '@/features/expenses/ExpensesListPage';
 import { ProductsPage } from '@/features/products/ProductsPage';
 import { PurchasesPage } from '@/features/purchases/PurchasesPage';
 import { ReportsPage } from '@/features/reports/ReportsPage';
@@ -40,6 +48,12 @@ export function AppRouter() {
             <Route path="/suppliers" element={<SuppliersPage />} />
             <Route path="/purchases" element={<PurchasesPage />} />
             <Route path="/reports" element={<ReportsPage />} />
+            <Route path="/expense-categories/add" element={<AddExpenseCategoryPage />} />
+            <Route path="/expense-categories" element={<ExpenseCategoryListPage />} />
+            <Route path="/expenses/add" element={<AddExpensePage />} />
+            <Route path="/expenses" element={<ExpensesListPage />} />
+            <Route path="/expenses/monthly-report" element={<ExpenseMonthlyReportPage />} />
+            <Route path="/cash-balance" element={<CashBalancePage />} />
           </Route>
 
           <Route element={<ProtectedRoute allowedRoles={['admin']} />}>

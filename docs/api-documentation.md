@@ -80,6 +80,33 @@ All catalog read routes below require authentication. Catalog write operations a
 | DELETE | `/suppliers/:id` | Admin, manager | Deactivates the supplier. |
 | GET | `/suppliers/:id/purchases` | Admin, manager | Paginated supplier purchase history. |
 
+## Expenses
+
+Expense routes require admin or manager access. Expenses are retained as records; archiving a category does not remove existing expense history.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/expenses/categories` | Paginated categories; supports `status` and `search`. |
+| POST | `/expenses/categories` | Create an expense category. |
+| PATCH | `/expenses/categories/:id` | Update category details or reactivate/archive it. |
+| DELETE | `/expenses/categories/:id` | Archive a category. |
+| GET | `/expenses` | Paginated expense list; supports `categoryId` and title/reference `search`. |
+| POST | `/expenses` | Record an expense with title, active category, positive amount, optional reference number, and note. |
+| GET | `/expenses/monthly-report` | Monthly totals and record counts for `year` (defaults to the current UTC year). |
+
+If a reference number is omitted, the API generates one. Expense amounts are rounded to two decimal places. Monthly reports group records by their creation date.
+
+## Daily cash balances
+
+Daily balance routes require admin or manager access. Each date (`YYYY-MM-DD`) can have one record.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/daily-balances` | Paginated daily balance ledger sorted by date descending; supports `status`, `date`, and `search`. |
+| POST | `/daily-balances` | Record a day's `openingBalance`, `totalSell`, optional `notes`/`status`; `closingBalance` is calculated server-side as `openingBalance + totalSell`. |
+| GET | `/daily-balances/:id` | Fetch a single daily balance record. |
+| PATCH | `/daily-balances/:id` | Update `openingBalance`, `totalSell`, `notes`, or `status` and recalculate `closingBalance`. |
+
 ## Purchases
 
 All purchase routes require admin or manager access.

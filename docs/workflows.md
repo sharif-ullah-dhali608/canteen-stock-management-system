@@ -28,6 +28,19 @@ draft -> submitted -> received
 6. A second receive attempt is rejected; the purchase status transition prevents duplicate receiving.
 7. Draft, submitted, and approved purchases can be cancelled; a received purchase cannot be cancelled by this route.
 
+## Expense recording
+
+1. An admin or manager creates an expense category, such as rent or utilities.
+2. The user records an expense with its title, active category, amount, reference number, and optional note. The system can generate the reference number automatically.
+3. Expense records are retained for history. Categories can be archived and reactivated without changing past expenses.
+4. The monthwise report groups expense amounts and record counts by creation month for the selected year.
+
+## Daily cash balance
+
+1. An admin or manager records a day's `date` (`YYYY-MM-DD`), `openingBalance`, `totalSell`, and optional `notes` on `/cash-balance`.
+2. The backend validates one record per date, calculates `closingBalance = openingBalance + totalSell` (rounded to 2 decimal places), stores the record in `dailyBalances`, and writes an audit log.
+3. After saving, the UI pre-fills the next `openingBalance` with the saved `closingBalance` for faster daily entry.
+
 ## Manual stock-in
 
 1. Admin or stock manager submits product, one of its enabled units, positive quantity, reason, and optional reference/notes/idempotency key. A cut/processed output can be recorded in `pcs` without changing the product's `kg` balance.

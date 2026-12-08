@@ -1,6 +1,8 @@
 import {
   ArrowLeftRight,
   BarChart3,
+  Bell,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
@@ -15,9 +17,11 @@ import {
   SlidersHorizontal,
   Store,
   Truck,
+  User,
   Users,
+  Wallet,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/features/auth/AuthContext';
 import { UserRole } from '@/types';
@@ -38,38 +42,56 @@ interface NavGroup {
 const DASHBOARD_ITEM: NavItem = {
   to: '/dashboard',
   label: 'Dashboard',
-  icon: <LayoutDashboard className="w-4 h-4" />,
+  icon: <LayoutDashboard className="h-[18px] w-[18px]" />,
   roles: ['admin', 'manager', 'stock_manager', 'cashier'],
 };
 
 const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Inventory',
-    icon: <Package className="w-4 h-4" />,
+    icon: <Package className="h-[18px] w-[18px]" />,
     items: [
-      { to: '/products', label: 'Products', icon: <Package className="w-4 h-4" />, roles: ['admin', 'manager', 'stock_manager', 'cashier'] },
-      { to: '/categories', label: 'Categories', icon: <FolderTree className="w-4 h-4" />, roles: ['admin'] },
-      { to: '/units', label: 'Units', icon: <Ruler className="w-4 h-4" />, roles: ['admin'] },
-      { to: '/stock', label: 'Stock & Movements', icon: <ArrowLeftRight className="w-4 h-4" />, roles: ['admin', 'manager', 'stock_manager', 'cashier'] },
-      { to: '/adjustments', label: 'Adjustments', icon: <SlidersHorizontal className="w-4 h-4" />, roles: ['admin', 'manager', 'stock_manager'] },
-      { to: '/stock-counts', label: 'Physical Counts', icon: <ClipboardCheck className="w-4 h-4" />, roles: ['admin', 'manager', 'stock_manager'] },
+      { to: '/products', label: 'Products', icon: <Package className="h-4 w-4" />, roles: ['admin', 'manager', 'stock_manager', 'cashier'] },
+      { to: '/categories', label: 'Categories', icon: <FolderTree className="h-4 w-4" />, roles: ['admin'] },
+      { to: '/units', label: 'Units', icon: <Ruler className="h-4 w-4" />, roles: ['admin'] },
+      { to: '/stock', label: 'Stock & Movements', icon: <ArrowLeftRight className="h-4 w-4" />, roles: ['admin', 'manager', 'stock_manager', 'cashier'] },
+      { to: '/adjustments', label: 'Adjustments', icon: <SlidersHorizontal className="h-4 w-4" />, roles: ['admin', 'manager', 'stock_manager'] },
+      { to: '/stock-counts', label: 'Physical Counts', icon: <ClipboardCheck className="h-4 w-4" />, roles: ['admin', 'manager', 'stock_manager'] },
     ],
   },
   {
     label: 'Purchasing',
-    icon: <ShoppingCart className="w-4 h-4" />,
+    icon: <ShoppingCart className="h-[18px] w-[18px]" />,
     items: [
-      { to: '/suppliers', label: 'Suppliers', icon: <Truck className="w-4 h-4" />, roles: ['admin', 'manager'] },
-      { to: '/purchases', label: 'Purchases', icon: <ShoppingCart className="w-4 h-4" />, roles: ['admin', 'manager'] },
+      { to: '/suppliers', label: 'Suppliers', icon: <Truck className="h-4 w-4" />, roles: ['admin', 'manager'] },
+      { to: '/purchases', label: 'Purchases', icon: <ShoppingCart className="h-4 w-4" />, roles: ['admin', 'manager'] },
+    ],
+  },
+  {
+    label: 'Expenditure',
+    icon: <Wallet className="h-[18px] w-[18px]" />,
+    items: [
+      { to: '/expense-categories/add', label: 'Add Category', icon: <FolderTree className="h-4 w-4" />, roles: ['admin', 'manager'] },
+      { to: '/expense-categories', label: 'Category List', icon: <FolderTree className="h-4 w-4" />, roles: ['admin', 'manager'] },
+      { to: '/expenses/add', label: 'Add Expense', icon: <Wallet className="h-4 w-4" />, roles: ['admin', 'manager'] },
+      { to: '/expenses', label: 'Expense List', icon: <ArrowLeftRight className="h-4 w-4" />, roles: ['admin', 'manager'] },
+      { to: '/expenses/monthly-report', label: 'Monthwise Report', icon: <BarChart3 className="h-4 w-4" />, roles: ['admin', 'manager'] },
+    ],
+  },
+  {
+    label: 'Cash & Sales',
+    icon: <Wallet className="h-[18px] w-[18px]" />,
+    items: [
+      { to: '/cash-balance', label: 'Daily Balance', icon: <Wallet className="h-4 w-4" />, roles: ['admin', 'manager'] },
     ],
   },
   {
     label: 'Management',
-    icon: <Settings className="w-4 h-4" />,
+    icon: <Settings className="h-[18px] w-[18px]" />,
     items: [
-      { to: '/reports', label: 'Reports', icon: <BarChart3 className="w-4 h-4" />, roles: ['admin', 'manager'] },
-      { to: '/users', label: 'Users', icon: <Users className="w-4 h-4" />, roles: ['admin'] },
-      { to: '/settings', label: 'Settings & Audit', icon: <Settings className="w-4 h-4" />, roles: ['admin', 'manager', 'stock_manager', 'cashier'] },
+      { to: '/reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" />, roles: ['admin', 'manager'] },
+      { to: '/users', label: 'Users', icon: <Users className="h-4 w-4" />, roles: ['admin'] },
+      { to: '/settings', label: 'Settings & Audit', icon: <Settings className="h-4 w-4" />, roles: ['admin', 'manager', 'stock_manager', 'cashier'] },
     ],
   },
 ];
@@ -80,12 +102,25 @@ export function AppLayout() {
   const location = useLocation();
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileRef = useRef<HTMLDivElement>(null);
   const userRole = user?.role;
 
   const handleLogout = async () => {
+    setProfileMenuOpen(false);
     await logout();
     navigate('/login');
   };
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (profileRef.current && !profileRef.current.contains(event.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const visibleGroups = useMemo(
     () =>
@@ -103,216 +138,301 @@ export function AppLayout() {
     if (activeGroup) {
       setExpandedGroups((current) => ({ ...current, [activeGroup.label]: true }));
     }
-  }, [location.pathname, userRole, visibleGroups]);
+  }, [location.pathname, visibleGroups]);
 
   const currentPage = [DASHBOARD_ITEM, ...visibleGroups.flatMap((group) => group.items)].find(
-    (item) => location.pathname === item.to || location.pathname.startsWith(`${item.to}/`),
+    (item) => location.pathname === item.to,
   );
 
+  const userInitials = user?.fullName
+    ?.split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join('') || 'AD';
+
   return (
-    <div className="drawer lg:drawer-open min-h-screen">
+    <div className="drawer lg:drawer-open min-h-screen bg-[#f4f7fa]">
       <input id="app-drawer" type="checkbox" className="drawer-toggle" />
-      <div className="drawer-content flex min-h-screen flex-col bg-[#f3f6fb]">
-        <header className="navbar sticky top-0 z-30 min-h-[4.5rem] border-b border-slate-200/80 bg-white/95 px-3 shadow-sm backdrop-blur md:px-6 no-print">
-          <div className="flex-none lg:hidden">
+
+      {/* Main Content Area */}
+      <div className="drawer-content flex min-h-screen min-w-0 flex-col bg-[#f4f7fa]">
+        {/* Top Navbar */}
+        <header className="sticky top-0 z-30 flex h-[76px] w-full items-center justify-between border-b border-slate-200/80 bg-white px-4 md:pr-7 lg:pl-9 no-print">
+          {/* Left: Mobile Menu Button + Current Workspace Card */}
+          <div className="flex min-w-0 items-center gap-3">
             <label
               htmlFor="app-drawer"
-              className="btn btn-square btn-ghost text-slate-600"
+              className="btn btn-square btn-ghost btn-sm text-slate-600 lg:hidden"
               aria-label="Open menu"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="h-5 w-5" />
             </label>
+
+            {/* Current Workspace Pill matching screenshot */}
+            <div className="flex min-w-0 items-center gap-3.5 rounded-2xl border border-teal-200/80 bg-white px-3 py-2 shadow-[0_2px_12px_rgba(20,184,166,0.08)]">
+              <div className="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-teal-500 text-white shadow-sm">
+                <Store className="h-5 w-5" />
+              </div>
+
+              <div className="min-w-0 pr-2">
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-teal-600">
+                  Current Workspace
+                </p>
+                <div className="flex items-center gap-1.5 truncate text-sm font-bold text-slate-800">
+                  <span>Canteen Stock</span>
+                  <span className="font-normal text-slate-400">/</span>
+                  <span className="truncate font-semibold text-slate-600">
+                    {currentPage?.label ?? 'Overview'}
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
-          <div className="hidden flex-none lg:block">
+
+          {/* Right: Notification Bell + User Profile Dropdown */}
+          <div className="flex items-center gap-3 sm:gap-5">
+            {/* Notification Bell */}
             <button
               type="button"
-              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-              className="btn btn-square btn-ghost text-slate-500 hover:bg-slate-100"
-              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="relative flex h-10 w-10 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+              aria-label="Notifications"
             >
-              {sidebarCollapsed ? <Menu className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
+              <Bell className="h-5 w-5" />
+              <span className="absolute right-1.5 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
+                0
+              </span>
             </button>
-          </div>
-          <div className="flex flex-1 items-center gap-3 pl-1 lg:pl-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
-              <Store className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-teal-700">
-                Current workspace
-              </p>
-              <p className="truncate text-sm font-semibold text-slate-800">
-                Canteen Stock <span className="font-normal text-slate-400">/</span>{' '}
-                <span className="font-medium text-slate-600">{currentPage?.label ?? 'Inventory'}</span>
-              </p>
-            </div>
-          </div>
-          <div className="flex-none">
-            <div className="dropdown dropdown-end">
+
+            <div className="hidden h-7 w-[1px] bg-slate-200 sm:block" />
+
+            {/* User Profile */}
+            <div className="relative" ref={profileRef}>
               <button
                 type="button"
-                tabIndex={0}
-                className="btn btn-ghost btn-sm gap-2 rounded-xl px-2 normal-case hover:bg-slate-100 sm:px-3"
+                onClick={() => setProfileMenuOpen((prev) => !prev)}
+                className="flex cursor-pointer items-center gap-2.5 focus:outline-none"
+                aria-expanded={profileMenuOpen}
                 aria-label="Open profile menu"
               >
-                <div className="avatar">
-                  <div className="w-9 rounded-full bg-teal-600 text-white ring-2 ring-teal-100">
-                    {user?.profileImage ? (
-                      <img src={user.profileImage} alt="" />
-                    ) : (
-                      <span className="flex h-full w-full items-center justify-center font-semibold">
-                        {user?.fullName
-                          .split(/\s+/)
-                          .slice(0, 2)
-                          .map((part) => part[0]?.toUpperCase())
-                          .join('')}
-                      </span>
-                    )}
+                <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-teal-600 text-sm font-bold text-white shadow-sm ring-2 ring-teal-100">
+                  {user?.profileImage ? (
+                    <img src={user.profileImage} alt={user.fullName} className="h-full w-full object-cover" />
+                  ) : (
+                    <span>{userInitials}</span>
+                  )}
+                </div>
+
+                <div className="hidden text-left sm:block">
+                  <p className="text-sm font-bold leading-tight text-slate-800">
+                    {user?.fullName || 'Admin'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] font-medium capitalize text-slate-400">
+                    {user?.role?.replace('_', ' ') || 'Admin'}
+                  </p>
+                </div>
+
+                <ChevronDown
+                  className={`hidden h-4 w-4 text-slate-400 transition-transform duration-200 sm:block ${profileMenuOpen ? 'rotate-180' : ''
+                    }`}
+                />
+              </button>
+
+              {/* Profile Dropdown Menu */}
+              {profileMenuOpen && (
+                <div className="absolute right-0 z-50 mt-3 w-56 origin-top-right rounded-2xl border border-slate-100 bg-white py-2 shadow-xl ring-1 ring-black/5">
+                  <div className="border-b border-slate-100 px-4 py-2.5">
+                    <p className="truncate text-xs font-semibold text-slate-800">{user?.fullName}</p>
+                    <p className="truncate text-[11px] text-slate-400">{user?.email}</p>
+                  </div>
+
+                  <div className="space-y-0.5 p-1.5">
+                    <NavLink
+                      to="/settings"
+                      onClick={() => setProfileMenuOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
+                    >
+                      <User className="h-4 w-4 text-slate-400" />
+                      My Profile
+                    </NavLink>
+                    <NavLink
+                      to="/settings"
+                      onClick={() => setProfileMenuOpen(false)}
+                      className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
+                    >
+                      <Settings className="h-4 w-4 text-slate-400" />
+                      Settings
+                    </NavLink>
+                  </div>
+
+                  <div className="border-t border-slate-100 p-1.5">
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold text-rose-500 transition-colors hover:bg-rose-50"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      Log Out
+                    </button>
                   </div>
                 </div>
-                <span className="hidden text-left sm:block">
-                  <span className="block text-sm font-bold text-slate-800">{user?.fullName}</span>
-                  <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                    {user?.role.replace('_', ' ')}
-                  </span>
-                </span>
-                <ChevronRight className="hidden h-4 w-4 rotate-90 text-slate-400 sm:block" />
-              </button>
-              <ul
-                tabIndex={0}
-                className="menu dropdown-content z-50 mt-3 w-56 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl"
-              >
-                <li className="menu-title px-3 py-2 text-slate-500">
-                  <span>{user?.email}</span>
-                </li>
-                <li>
-                  <NavLink to="/settings" className="rounded-xl font-medium">
-                    My Profile
-                  </NavLink>
-                </li>
-                <li>
-                  <button onClick={handleLogout} className="rounded-xl font-medium text-rose-600">
-                    <LogOut className="w-4 h-4" /> Log Out
-                  </button>
-                </li>
-              </ul>
+              )}
             </div>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1600px] flex-1 p-4 md:p-6 xl:p-8">
+        {/* Page Content */}
+        <main className="mx-auto w-full min-w-0 max-w-[1600px] flex-1 p-4 md:p-6 xl:p-8">
           <Outlet />
         </main>
       </div>
 
-      <aside className="drawer-side z-40 no-print">
+      {/* Left Sidebar (lg:!overflow-visible prevents clipping the floating toggle button) */}
+      <aside className="drawer-side z-40 lg:!overflow-visible no-print">
         <label htmlFor="app-drawer" aria-label="Close sidebar" className="drawer-overlay" />
         <div
-          className={`flex min-h-full w-72 flex-col border-r border-slate-800 bg-[#111b2e] text-slate-200 shadow-xl transition-[width] duration-200 ${
-            sidebarCollapsed ? 'lg:w-24' : 'lg:w-64'
-          }`}
+          className={`relative flex min-h-full flex-col bg-[#11192a] text-slate-300 transition-all duration-300 ${sidebarCollapsed ? 'w-[84px]' : 'w-[260px]'
+            }`}
         >
-          <div className={`flex min-h-[4.5rem] items-center border-b border-white/10 ${sidebarCollapsed ? 'justify-center px-2 lg:justify-center' : 'gap-3 px-5'}`}>
-            <div className="flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded-xl bg-white shadow-sm">
-              <img src="/csm-app-icon.png" alt="Canteen Stock" className="h-9 w-9 object-contain" />
+          {/* Sidebar Brand Logo Header */}
+          <div
+            className={`relative flex h-[76px] items-center border-b border-slate-800/80 ${sidebarCollapsed ? 'justify-center px-2' : 'gap-3 px-5'
+              }`}
+          >
+            <div className="flex h-11 w-11 flex-none items-center justify-center rounded-xl bg-gradient-to-br from-teal-900/90 to-emerald-800/80 p-1.5 shadow-inner ring-1 ring-teal-500/30">
+              <img src="/csm-app-icon.png" alt="Canteen Stock" className="h-8 w-8 object-contain" />
             </div>
-            <div className={`min-w-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
-              <div className="truncate text-sm font-extrabold leading-tight tracking-wide text-white">
-                Canteen Stock
+
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-base font-extrabold tracking-tight text-white">
+                    Canteen
+                  </span>
+                  <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-[10px] font-bold text-teal-400">
+                    POS
+                  </span>
+                </div>
+                <p className="truncate text-[10px] font-medium uppercase tracking-[0.14em] text-slate-400">
+                  Inventory Hub
+                </p>
               </div>
-              <div className="mt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
-                Inventory hub
-              </div>
-            </div>
-          </div>
-          <div className={`px-5 pb-2 pt-5 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
-            Workspace menu
-          </div>
-          <ul className={`flex flex-1 flex-col gap-1.5 ${sidebarCollapsed ? 'px-2 py-4' : 'px-3 pb-4'}`}>
-            {user && user.role && DASHBOARD_ITEM.roles.includes(user.role) && (
-              <li>
-                <NavLink
-                  to={DASHBOARD_ITEM.to}
-                  title={sidebarCollapsed ? DASHBOARD_ITEM.label : undefined}
-                  className={({ isActive }) =>
-                    `flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors ${
-                      isActive
-                        ? 'bg-teal-500 text-white shadow-lg shadow-teal-950/20'
-                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                    } ${sidebarCollapsed ? 'justify-center px-0' : ''}`
-                  }
-                >
-                  {DASHBOARD_ITEM.icon}
-                  <span className={sidebarCollapsed ? 'lg:hidden' : ''}>{DASHBOARD_ITEM.label}</span>
-                </NavLink>
-              </li>
             )}
-            {visibleGroups.map((group) => {
-              const isActive = group.items.some((item) =>
-                location.pathname.startsWith(item.to),
-              );
-              const isOpen = expandedGroups[group.label] ?? isActive;
-              return (
-                <li key={group.label}>
-                  <button
-                    type="button"
-                    title={sidebarCollapsed ? group.label : undefined}
-                    onClick={() => {
-                      if (sidebarCollapsed) {
-                        setSidebarCollapsed(false);
-                        setExpandedGroups((current) => ({ ...current, [group.label]: true }));
-                        return;
-                      }
-                      setExpandedGroups((current) => ({ ...current, [group.label]: !isOpen }));
-                    }}
-                    className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors ${
-                      isActive
-                        ? 'bg-white/10 text-white'
-                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                    } ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''}`}
-                    aria-expanded={isOpen}
-                  >
-                    {group.icon}
-                    <span className={sidebarCollapsed ? 'lg:hidden' : ''}>{group.label}</span>
-                    <ChevronRight className={`ml-auto h-4 w-4 text-slate-500 transition-transform ${isOpen ? 'rotate-90 text-teal-300' : ''} ${sidebarCollapsed ? 'lg:hidden' : ''}`} />
-                  </button>
-                  {isOpen && (
-                    <ul className={`ml-5 mt-1 flex flex-col gap-1 border-l border-white/10 pl-3 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
-                      {group.items.map((item) => (
-                        <li key={item.to}>
-                          <NavLink
-                            to={item.to}
-                            className={({ isActive: linkIsActive }) =>
-                              `flex min-h-10 items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-colors ${
-                                linkIsActive
-                                  ? 'bg-teal-500/15 font-semibold text-teal-200'
-                                  : 'text-slate-400 hover:bg-white/5 hover:text-white'
-                              }`
-                            }
-                          >
-                            {item.icon}
-                            {item.label}
-                          </NavLink>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          <div className={`border-t border-white/10 p-3 ${sidebarCollapsed ? 'flex justify-center lg:justify-center' : ''}`}>
+
+            {/* Floating Circular Toggle Button Centered on Right Border */}
             <button
               type="button"
-              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-              className={`flex min-h-10 items-center gap-3 rounded-xl text-xs font-semibold text-slate-400 transition-colors hover:bg-white/10 hover:text-white ${
-                sidebarCollapsed ? 'w-full justify-center px-3 lg:w-auto' : 'w-full px-3'
-              }`}
+              onClick={() => setSidebarCollapsed((prev) => !prev)}
+              className="hidden lg:flex absolute -right-4 top-1/2 z-50 h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-teal-600 text-white shadow-md ring-[3px] ring-white transition-transform hover:scale-105 hover:bg-teal-500 focus:outline-none"
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
-              {sidebarCollapsed ? <Menu className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-              <span className={sidebarCollapsed ? 'lg:hidden' : ''}>Collapse sidebar</span>
+              {sidebarCollapsed ? (
+                <ChevronRight className="h-4 w-4 stroke-[2.5]" />
+              ) : (
+                <ChevronLeft className="h-4 w-4 stroke-[2.5]" />
+              )}
+            </button>
+          </div>
+
+          {/* Navigation Menu */}
+          <div className="scrollbar-none flex-1 overflow-y-auto px-3 py-5">
+            <ul className="space-y-1.5">
+              {/* Dashboard Single Link */}
+              {user && user.role && DASHBOARD_ITEM.roles.includes(user.role) && (
+                <li>
+                  <NavLink
+                    to={DASHBOARD_ITEM.to}
+                    title={sidebarCollapsed ? DASHBOARD_ITEM.label : undefined}
+                    className={({ isActive }) =>
+                      `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-[13.5px] font-semibold transition-all duration-150 ${isActive
+                        ? 'bg-teal-600 text-white shadow-lg shadow-teal-900/30'
+                        : 'text-slate-400 hover:bg-slate-800/70 hover:text-white'
+                      } ${sidebarCollapsed ? 'justify-center px-0' : ''}`
+                    }
+                  >
+                    {DASHBOARD_ITEM.icon}
+                    {!sidebarCollapsed && <span>{DASHBOARD_ITEM.label}</span>}
+                  </NavLink>
+                </li>
+              )}
+
+              {/* Collapsible Menu Groups */}
+              {visibleGroups.map((group) => {
+                const isGroupActive = group.items.some((item) =>
+                  location.pathname.startsWith(item.to),
+                );
+                const isOpen = expandedGroups[group.label] ?? isGroupActive;
+
+                return (
+                  <li key={group.label}>
+                    <button
+                      type="button"
+                      title={sidebarCollapsed ? group.label : undefined}
+                      onClick={() => {
+                        if (sidebarCollapsed) {
+                          setSidebarCollapsed(false);
+                          setExpandedGroups((current) => ({ ...current, [group.label]: true }));
+                          return;
+                        }
+                        setExpandedGroups((current) => ({ ...current, [group.label]: !isOpen }));
+                      }}
+                      className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-[13.5px] font-medium transition-colors ${isGroupActive && !isOpen
+                        ? 'bg-slate-800/80 text-white'
+                        : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-200'
+                        } ${sidebarCollapsed ? 'justify-center px-0' : ''}`}
+                      aria-expanded={isOpen}
+                    >
+                      <span className={isGroupActive ? 'text-teal-400' : ''}>{group.icon}</span>
+                      {!sidebarCollapsed && (
+                        <>
+                          <span className="flex-1 truncate">{group.label}</span>
+                          <ChevronDown
+                            className={`h-4 w-4 text-slate-500 transition-transform duration-200 ${isOpen ? 'rotate-180 text-slate-300' : ''
+                              }`}
+                          />
+                        </>
+                      )}
+                    </button>
+
+                    {/* Submenu Items */}
+                    {isOpen && !sidebarCollapsed && (
+                      <ul className="ml-5 mt-1 space-y-1 border-l border-slate-700/70 pl-3">
+                        {group.items.map((item) => (
+                          <li key={item.to}>
+                            <NavLink
+                              to={item.to}
+                              end
+                              className={({ isActive }) =>
+                                `flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-all ${isActive
+                                  ? 'bg-teal-600 font-semibold text-white shadow-sm shadow-teal-900/20'
+                                  : 'text-slate-400 hover:bg-slate-800/50 hover:text-white'
+                                }`
+                              }
+                            >
+                              {item.icon}
+                              <span className="truncate">{item.label}</span>
+                            </NavLink>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          {/* Bottom Log Out Section */}
+          <div className="border-t border-slate-800/80 p-3">
+            <button
+              type="button"
+              onClick={handleLogout}
+              title={sidebarCollapsed ? 'Log Out' : undefined}
+              className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-[13.5px] font-medium text-slate-400 transition-colors hover:bg-rose-500/10 hover:text-rose-400 ${sidebarCollapsed ? 'justify-center px-0' : ''
+                }`}
+            >
+              <LogOut className="h-[18px] w-[18px]" />
+              {!sidebarCollapsed && <span>Log Out</span>}
             </button>
           </div>
         </div>

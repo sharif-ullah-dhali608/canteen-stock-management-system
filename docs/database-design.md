@@ -18,6 +18,9 @@ MongoDB collections are managed through Mongoose. ObjectId references connect re
 | `stockAdjustments` | product, current/requested quantity, difference, reason, status, requester/reviewer and review details, timestamps | Quantities use Decimal128. Status is `pending`, `approved`, or `rejected`. |
 | `stockCounts` | count number, status, notes, creator/reviewer, submit/review details, timestamps | Count number is unique. Status is `draft`, `submitted`, `approved`, or `rejected`. |
 | `stockCountItems` | count session, product, system/physical quantity, difference, notes | Quantities use Decimal128. `(stockCountId, productId)` is unique. |
+| `expenseCategories` | `name`, `description`, `status`, timestamps | Name is unique. Status is `active` or `archived`. |
+| `expenses` | `title`, `categoryId`, `amount`, `referenceNo`, `note`, `createdBy`, timestamps | References `expenseCategories` and `users`. Amount is rounded to 2 decimal places. |
+| `dailyBalances` | `date`, `openingBalance`, `totalSell`, `closingBalance`, `notes`, `status`, `recordedBy`, timestamps | `date` (`YYYY-MM-DD`) is unique. References `users`. Status is `open` or `closed`. |
 | `auditLogs` | actor, action, entity type/ID, old/new data, request reference, creation time | Append-only through model middleware. No update/delete API is exposed. |
 
 ## Relationships

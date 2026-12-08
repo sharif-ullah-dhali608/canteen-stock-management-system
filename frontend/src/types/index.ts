@@ -17,6 +17,24 @@ export interface Category {
   status: 'active' | 'archived';
 }
 
+export interface ExpenseCategory {
+  _id: string;
+  name: string;
+  description: string;
+  status: 'active' | 'archived';
+}
+
+export interface Expense {
+  _id: string;
+  title: string;
+  categoryId: { _id: string; name: string } | string;
+  amount: number;
+  referenceNo: string;
+  note: string;
+  createdBy?: { _id: string; fullName: string } | string;
+  createdAt: string;
+}
+
 export interface Unit {
   _id: string;
   name: string;
