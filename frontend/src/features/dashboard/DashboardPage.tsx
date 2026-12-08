@@ -33,14 +33,6 @@ type DashboardExtendedSummary = DashboardSummary & {
   closedAt?: string | null;
 };
 
-function formatHms(totalSeconds: number): string {
-  const safeSeconds = Math.max(0, Math.floor(totalSeconds));
-  const hours = Math.floor(safeSeconds / 3600);
-  const minutes = Math.floor((safeSeconds % 3600) / 60);
-  const seconds = safeSeconds % 60;
-  return [hours, minutes, seconds].map((v) => String(v).padStart(2, '0')).join(':');
-}
-
 export function DashboardPage() {
   const [now, setNow] = useState<Date>(() => new Date());
 
@@ -90,42 +82,74 @@ export function DashboardPage() {
     hour12: true,
   });
 
-  const scheduledOpenHour = 5; // 05:00 AM
-  const scheduledCloseHour = 12; // 12:00 PM
-  const regularCapSeconds = (scheduledCloseHour - scheduledOpenHour) * 3600;
+  const STOCK_IN_TYPES = ['opening_stock', 'purchase_in', 'stock_in', 'adjustment_in'];
+  const recentStockIn = recentMovements
+    .filter((m) => STOCK_IN_TYPES.includes(m.movementType))
+    .slice(0, 5);
+  const recentStockOut = recentMovements
+    .filter((m) => !STOCK_IN_TYPES.includes(m.movementType))
+    .slice(0, 5);
 
-  const sessionStart =
-    summary?.isTodayBalance && summary?.openedAt ? new Date(summary.openedAt) : null;
-  const sessionEnd =
-    summary?.isTodayBalance && summary?.dailyStatus === 'closed' && summary?.closedAt
-      ? new Date(summary.closedAt)
-      : now;
-
-  const elapsedSeconds = sessionStart
-    ? Math.max(0, Math.floor((sessionEnd.getTime() - sessionStart.getTime()) / 1000))
-    : 0;
-
-  const regularSeconds = Math.min(elapsedSeconds, regularCapSeconds);
-  const overtimeSeconds = Math.max(0, elapsedSeconds - regularCapSeconds);
-
-  const entryDisplayTime = sessionStart
-    ? sessionStart.toLocaleTimeString('en-US', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: true,
-    })
-    : '05:00:00 AM';
-
-  const exitDisplayTime =
-    summary?.isTodayBalance && summary?.dailyStatus === 'closed' && summary?.closedAt
-      ? new Date(summary.closedAt).toLocaleTimeString('en-US', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: true,
-      })
-      : '12:00:00 PM';
+  const renderMiniMovementTable = (items: StockMovement[], emptyText: string) => {
+    if (items.length === 0) {
+      return (
+        <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
+            <Layers className="h-5 w-5" />
+          </div>
+          <p className="mt-2.5 text-sm font-bold text-slate-700">{emptyText}</p>
+        </div>
+      );
+    }
+    return (
+      <div className="flex-1 overflow-x-auto">
+        <table className="table w-full">
+          <thead>
+            <tr className="border-b border-slate-100 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <th className="py-3 pl-5">Product</th>
+              <th className="py-3">Type</th>
+              <th className="py-3">Quantity</th>
+              <th className="py-3 pr-5 text-right">Date</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 text-sm">
+            {items.map((m) => {
+              const qty =
+                typeof m.quantity === 'object' &&
+                m.quantity !== null &&
+                '$numberDecimal' in m.quantity
+                  ? Number((m.quantity as { $numberDecimal: string }).$numberDecimal)
+                  : m.quantity;
+              const productName =
+                m.productId && typeof m.productId === 'object'
+                  ? m.productId.name
+                  : (m.productId ?? 'Unknown');
+              const unitSymbol =
+                m.unitId && typeof m.unitId === 'object' ? m.unitId.symbol : '';
+              return (
+                <tr key={m._id} className="transition-colors hover:bg-slate-50/80">
+                  <td className="py-2 pl-5 font-semibold text-slate-800">{productName}</td>
+                  <td className="py-2">
+                    <StatusBadge status={m.movementType} />
+                  </td>
+                  <td className="py-2 font-bold text-slate-800">
+                    {qty}{' '}
+                    <span className="font-mono text-[11px] text-slate-500">{unitSymbol}</span>
+                  </td>
+                  <td className="py-2 pr-5 text-right text-xs font-medium text-slate-500">
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar className="h-3 w-3 text-slate-400" />
+                      {new Date(m.createdAt).toLocaleDateString()}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -158,91 +182,22 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* Top 4 Time, Duration & Calendar Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm transition hover:shadow-md">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-slate-500">Time</p>
-            <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-medium text-blue-600">
-              {sessionStart ? 'Opened Today' : 'Scheduled Open'}
+      {/* Calendar + Daily Financial Summary (4 Columns) */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-2xl border border-slate-200/90 border-l-4 border-l-emerald-500 bg-white p-5 shadow-sm transition hover:shadow-md">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Calendar
+            </p>
+            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+              {liveClockText}
             </span>
           </div>
-          <p className="mt-3 text-2xl font-extrabold text-blue-600">{entryDisplayTime}</p>
-          <p className="mt-1 text-[11px] font-bold uppercase tracking-wider text-blue-500">
-            ENTRY TIME
+          <p className="mt-2 text-2xl font-extrabold text-slate-800">
+            {dayNumber} {monthName}
           </p>
+          <p className="mt-1 text-xs font-medium text-emerald-600">{weekdayName}</p>
         </div>
-
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm transition hover:shadow-md">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-slate-500">Time</p>
-            <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-700">
-              {summary?.isTodayBalance && summary?.dailyStatus === 'closed'
-                ? 'Closed Today'
-                : 'Scheduled Close'}
-            </span>
-          </div>
-          <p className="mt-3 text-2xl font-extrabold text-amber-600">{exitDisplayTime}</p>
-          <p className="mt-1 text-[11px] font-bold uppercase tracking-wider text-amber-500">
-            EXIT TIME
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm transition hover:shadow-md">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-slate-500">Duration</p>
-            <span className="rounded-full bg-purple-50 px-2.5 py-0.5 text-[11px] font-medium text-purple-700">
-              Today
-            </span>
-          </div>
-          <div className="mt-3 flex items-center justify-between gap-2">
-            <div>
-              <p className="text-xl font-extrabold text-purple-600">{formatHms(regularSeconds)}</p>
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                REGULAR
-              </p>
-            </div>
-            <div className="h-8 w-px bg-slate-200" />
-            <div className="text-right">
-              <p
-                className={`text-xl font-extrabold ${overtimeSeconds > 0 ? 'text-rose-600' : 'text-slate-300'
-                  }`}
-              >
-                {formatHms(overtimeSeconds)}
-              </p>
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                OVERTIME
-              </p>
-            </div>
-          </div>
-          <div className="mt-2">
-            <span className="rounded-md bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-700">
-              {summary?.isTodayBalance && summary?.dailyStatus === 'closed'
-                ? 'Shift Completed'
-                : sessionStart
-                  ? 'Active Since Open'
-                  : 'Scheduled Window'}
-            </span>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm transition hover:shadow-md">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-slate-500">Calendar</p>
-            <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-              Time: {liveClockText}
-            </span>
-          </div>
-          <div className="mt-2 text-center">
-            <p className="text-sm font-bold text-emerald-600">{weekdayName}</p>
-            <p className="text-2xl font-extrabold text-slate-800">{dayNumber}</p>
-            <p className="text-xs font-bold text-emerald-600">{monthName}</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Daily Financial Summary (Opening, Total Sell, Closing) */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-slate-200/90 border-l-4 border-l-slate-500 bg-white p-5 shadow-sm transition hover:shadow-md">
           <div className="flex items-center justify-between">
             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -384,52 +339,54 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* Today's Movement Activity Banner Cards (2 Columns) */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="flex items-center justify-between rounded-2xl border border-emerald-200/80 bg-white p-5 shadow-sm">
-          <div className="flex items-center gap-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
-              <ArrowDownCircle className="h-6 w-6" />
+      {/* Today's Movement Activity Banner Cards (2 Columns - Equal Height) */}
+      <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2">
+        <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 border-l-4 border-l-emerald-500 bg-white shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+                <ArrowDownCircle className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-800">
+                  Today&apos;s Stock-In ({summary?.todayStockIn ?? 0})
+                </h2>
+                <p className="text-[11px] text-slate-400">Recent 5 stock-in entries</p>
+              </div>
             </div>
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                Today&apos;s Stock-In
-              </p>
-              <p className="mt-0.5 text-2xl font-extrabold text-emerald-700">
-                {summary?.todayStockIn ?? 0}
-              </p>
-              <p className="text-xs text-slate-500">Total received & added entries today</p>
-            </div>
+            <Link
+              to="/stock"
+              className="inline-flex items-center gap-1 text-xs font-bold text-teal-600 hover:text-teal-700"
+            >
+              View Stock
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
           </div>
-          <Link
-            to="/stock"
-            className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-1.5 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-100"
-          >
-            View Stock
-          </Link>
+          {renderMiniMovementTable(recentStockIn, 'No stock-in movements yet.')}
         </div>
 
-        <div className="flex items-center justify-between rounded-2xl border border-rose-200/80 bg-white p-5 shadow-sm">
-          <div className="flex items-center gap-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
-              <ArrowUpCircle className="h-6 w-6" />
+        <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 border-l-4 border-l-rose-500 bg-white shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+                <ArrowUpCircle className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-800">
+                  Today&apos;s Stock-Out ({summary?.todayStockOut ?? 0})
+                </h2>
+                <p className="text-[11px] text-slate-400">Recent 5 stock-out entries</p>
+              </div>
             </div>
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                Today&apos;s Stock-Out
-              </p>
-              <p className="mt-0.5 text-2xl font-extrabold text-rose-600">
-                {summary?.todayStockOut ?? 0}
-              </p>
-              <p className="text-xs text-slate-500">Total consumed, damaged & expired today</p>
-            </div>
+            <Link
+              to="/reports"
+              className="inline-flex items-center gap-1 text-xs font-bold text-teal-600 hover:text-teal-700"
+            >
+              Reports
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
           </div>
-          <Link
-            to="/reports"
-            className="rounded-xl border border-rose-200 bg-rose-50/60 px-3 py-1.5 text-xs font-bold text-rose-600 transition-colors hover:bg-rose-100"
-          >
-            Reports
-          </Link>
+          {renderMiniMovementTable(recentStockOut, 'No stock-out movements yet.')}
         </div>
       </div>
 

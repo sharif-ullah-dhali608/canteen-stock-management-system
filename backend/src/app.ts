@@ -21,6 +21,7 @@ import stockCountRoutes from './modules/stock-counts/stockCount.routes';
 import stockRoutes from './modules/stock/stock.routes';
 import supplierRoutes from './modules/suppliers/supplier.routes';
 import unitRoutes from './modules/units/unit.routes';
+import userGroupRoutes from './modules/user-groups/userGroup.routes';
 import userRoutes from './modules/users/user.routes';
 import { sendError, sendSuccess } from './utils/apiResponse';
 
@@ -57,6 +58,7 @@ export function createApp() {
 
   app.use('/api/v1/auth', authRoutes);
   app.use('/api/v1/users', userRoutes);
+  app.use('/api/v1/user-groups', userGroupRoutes);
   app.use('/api/v1/roles', roleRoutes);
   app.use('/api/v1/dashboard', dashboardRoutes);
   app.use('/api/v1/products', productRoutes);

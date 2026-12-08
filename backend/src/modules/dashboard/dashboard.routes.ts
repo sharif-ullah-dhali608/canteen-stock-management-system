@@ -162,7 +162,7 @@ router.get(
       .populate('unitId', 'symbol')
       .populate('createdBy', 'fullName')
       .sort({ createdAt: -1 })
-      .limit(10)
+      .limit(30)
       .lean();
     const formatted = movements.map((m) => ({
       ...m,

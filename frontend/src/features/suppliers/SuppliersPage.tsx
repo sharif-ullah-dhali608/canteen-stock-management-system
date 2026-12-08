@@ -269,7 +269,7 @@ export function SuppliersPage() {
       )}
 
       {/* Suppliers Directory Table Card */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm">
+      <div className="overflow-hidden rounded-2xl border border-slate-200/90 border-l-4 border-l-teal-500 bg-white shadow-sm">
         {/* Toolbar: Search & Status Filter */}
         <div className="flex flex-col justify-between gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:px-6">
           <div className="flex items-center gap-2">

@@ -7,6 +7,7 @@ export const createUserSchema = z.object({
   password: z.string().min(8).max(128),
   role: z.enum(USER_ROLES as [string, ...string[]]),
   status: z.enum(['active', 'inactive']).optional(),
+  profileImage: z.string().max(2_000_000).optional(),
 });
 
 export const updateUserSchema = z.object({

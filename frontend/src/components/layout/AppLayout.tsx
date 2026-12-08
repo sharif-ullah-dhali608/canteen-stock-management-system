@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowLeftRight,
   BarChart3,
   Bell,
@@ -16,20 +17,29 @@ import {
   Settings,
   ShoppingCart,
   SlidersHorizontal,
-  Store,
   Truck,
   User,
   Users,
   Wallet,
 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/features/auth/AuthContext';
-import { UserRole } from '@/types';
+import { api } from '@/lib/api';
+import { ApiResponse, Product, UserRole } from '@/types';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
+let capturedInstallPrompt: BeforeInstallPromptEvent | null = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    capturedInstallPrompt = e as BeforeInstallPromptEvent;
+  });
 }
 
 interface NavItem {
@@ -97,6 +107,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { to: '/reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" />, roles: ['admin', 'manager'] },
       { to: '/users', label: 'Users', icon: <Users className="h-4 w-4" />, roles: ['admin'] },
+      { to: '/user-groups', label: 'User Groups', icon: <ClipboardCheck className="h-4 w-4" />, roles: ['admin'] },
       { to: '/settings', label: 'Settings & Audit', icon: <Settings className="h-4 w-4" />, roles: ['admin', 'manager', 'stock_manager', 'cashier'] },
     ],
   },
@@ -109,12 +120,67 @@ export function AppLayout() {
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(
+    () => capturedInstallPrompt,
+  );
   const [isInstalled, setIsInstalled] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia('(display-mode: standalone)').matches,
   );
   const profileRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
   const userRole = user?.role;
+
+  const { data: notifData } = useQuery({
+    queryKey: ['nav-notifications'],
+    enabled: Boolean(user),
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      const [lowStockRes, pendingRes] = await Promise.all([
+        api.get<ApiResponse<Product[]>>('/dashboard/low-stock'),
+        api.get<ApiResponse<{ adjustments: { _id: string }[]; stockCounts: { _id: string }[] }>>(
+          '/dashboard/pending-approvals',
+        ),
+      ]);
+      return {
+        lowStock: lowStockRes.data.data ?? [],
+        pendingAdjustments: pendingRes.data.data?.adjustments?.length ?? 0,
+        pendingCounts: pendingRes.data.data?.stockCounts?.length ?? 0,
+      };
+    },
+  });
+
+  const notifications = useMemo(() => {
+    const items: { id: string; title: string; subtitle: string; to: string; tone: 'amber' | 'sky' }[] = [];
+    for (const p of notifData?.lowStock ?? []) {
+      items.push({
+        id: `low-${p._id}`,
+        title: `Low Stock: ${p.name}`,
+        subtitle: `Available: ${p.currentStock ?? 0} (Min: ${p.minimumStock})`,
+        to: '/stock',
+        tone: 'amber',
+      });
+    }
+    if ((notifData?.pendingAdjustments ?? 0) > 0 && userRole && ['admin', 'manager', 'stock_manager'].includes(userRole)) {
+      items.push({
+        id: 'pending-adj',
+        title: `${notifData!.pendingAdjustments} Pending Adjustment(s)`,
+        subtitle: 'Waiting for manager review',
+        to: '/adjustments',
+        tone: 'sky',
+      });
+    }
+    if ((notifData?.pendingCounts ?? 0) > 0 && userRole && ['admin', 'manager', 'stock_manager'].includes(userRole)) {
+      items.push({
+        id: 'pending-counts',
+        title: `${notifData!.pendingCounts} Submitted Stock Count(s)`,
+        subtitle: 'Ready for approval',
+        to: '/stock-counts',
+        tone: 'sky',
+      });
+    }
+    return items;
+  }, [notifData, userRole]);
 
   const handleLogout = async () => {
     setProfileMenuOpen(false);
@@ -127,17 +193,25 @@ export function AppLayout() {
       if (profileRef.current && !profileRef.current.contains(event.target as Node)) {
         setProfileMenuOpen(false);
       }
+      if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
+        setNotifOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
   useEffect(() => {
+    if (capturedInstallPrompt) {
+      setInstallPrompt(capturedInstallPrompt);
+    }
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
-      setInstallPrompt(e as BeforeInstallPromptEvent);
+      capturedInstallPrompt = e as BeforeInstallPromptEvent;
+      setInstallPrompt(capturedInstallPrompt);
     };
     const handleAppInstalled = () => {
+      capturedInstallPrompt = null;
       setIsInstalled(true);
       setInstallPrompt(null);
     };
@@ -151,10 +225,12 @@ export function AppLayout() {
   }, []);
 
   const handleInstallClick = async () => {
-    if (installPrompt) {
-      await installPrompt.prompt();
-      const { outcome } = await installPrompt.userChoice;
+    const promptEvent = installPrompt ?? capturedInstallPrompt;
+    if (promptEvent) {
+      await promptEvent.prompt();
+      const { outcome } = await promptEvent.userChoice;
       if (outcome === 'accepted') {
+        capturedInstallPrompt = null;
         setInstallPrompt(null);
       }
       return;
@@ -197,47 +273,48 @@ export function AppLayout() {
       <input id="app-drawer" type="checkbox" className="drawer-toggle" />
 
       {/* Main Content Area */}
-      <div className="drawer-content flex min-h-screen min-w-0 flex-col bg-[#f4f7fa]">
+      <div className="drawer-content flex min-h-screen min-w-0 flex-col bg-[#f4f7fa] pb-16 lg:pb-0">
         {/* Top Navbar */}
-        <header className="sticky top-0 z-30 flex h-[76px] w-full items-center justify-between border-b border-slate-200/80 bg-white px-4 md:pr-7 lg:pl-9 no-print">
-          {/* Left: Mobile Menu Button + Current Workspace Card */}
-          <div className="flex min-w-0 items-center gap-3">
-            <label
-              htmlFor="app-drawer"
-              className="btn btn-square btn-ghost btn-sm text-slate-600 lg:hidden"
-              aria-label="Open menu"
+        <header className="sticky top-0 z-30 flex h-[76px] w-full items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-3 sm:px-4 md:pr-7 lg:pl-9 no-print">
+          {/* Left: Current Workspace Card */}
+          <div className="flex min-w-0 flex-1 items-center">
+            <NavLink
+              to="/dashboard"
+              className="flex min-w-0 max-w-full items-center gap-2.5 rounded-2xl border border-teal-200/80 bg-white px-2.5 py-1.5 shadow-[0_2px_12px_rgba(20,184,166,0.08)] sm:gap-3.5 sm:px-3 sm:py-2"
             >
-              <Menu className="h-5 w-5" />
-            </label>
-
-            {/* Current Workspace Pill matching screenshot */}
-            <div className="flex min-w-0 items-center gap-3.5 rounded-2xl border border-teal-200/80 bg-white px-3 py-2 shadow-[0_2px_12px_rgba(20,184,166,0.08)]">
-              <div className="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-teal-500 text-white shadow-sm">
-                <Store className="h-5 w-5" />
+              <div className="flex h-9 w-9 flex-none items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-teal-900/90 to-emerald-800/80 p-1 shadow-sm ring-1 ring-teal-500/30 sm:h-10 sm:w-10">
+                <img
+                  src="/csm-app-icon.png"
+                  alt="Canteen Stock"
+                  className="h-full w-full object-contain"
+                />
               </div>
 
-              <div className="min-w-0 pr-2">
-                <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-teal-600">
+              <div className="min-w-0 pr-1">
+                <p className="hidden text-[10px] font-extrabold uppercase tracking-[0.14em] text-teal-600 sm:block">
                   Current Workspace
                 </p>
-                <div className="flex items-center gap-1.5 truncate text-sm font-bold text-slate-800">
-                  <span>Canteen Stock</span>
-                  <span className="font-normal text-slate-400">/</span>
-                  <span className="truncate font-semibold text-slate-600">
+                <div className="flex items-center gap-1.5 truncate text-xs font-bold text-slate-800 sm:text-sm">
+                  <span className="truncate">Canteen Stock</span>
+                  <span className="hidden font-normal text-slate-400 sm:inline">/</span>
+                  <span className="hidden truncate font-semibold text-slate-600 sm:inline">
                     {currentPage?.label ?? 'Overview'}
                   </span>
                 </div>
+                <p className="truncate text-[10px] font-semibold text-teal-600 sm:hidden">
+                  {currentPage?.label ?? 'Overview'}
+                </p>
               </div>
-            </div>
+            </NavLink>
           </div>
 
           {/* Right: Install App + Notification Bell + User Profile Dropdown */}
-          <div className="flex items-center gap-3 sm:gap-5">
+          <div className="flex flex-none items-center gap-2 sm:gap-4">
             {!isInstalled && (
               <button
                 type="button"
                 onClick={handleInstallClick}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 text-xs font-bold text-teal-700 transition-colors hover:bg-teal-100"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-2.5 text-xs font-bold text-teal-700 transition-colors hover:bg-teal-100 sm:px-3"
                 title="Install Canteen Stock App"
               >
                 <Download className="h-4 w-4" />
@@ -246,16 +323,72 @@ export function AppLayout() {
             )}
 
             {/* Notification Bell */}
-            <button
-              type="button"
-              className="relative flex h-10 w-10 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
-              aria-label="Notifications"
-            >
-              <Bell className="h-5 w-5" />
-              <span className="absolute right-1.5 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
-                0
-              </span>
-            </button>
+            <div className="relative" ref={notifRef}>
+              <button
+                type="button"
+                onClick={() => setNotifOpen((prev) => !prev)}
+                className="relative flex h-10 w-10 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Notifications"
+                aria-expanded={notifOpen}
+              >
+                <Bell className="h-5 w-5" />
+                {notifications.length > 0 && (
+                  <span className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
+                    {notifications.length}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 z-50 mt-3 w-72 origin-top-right overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-xl ring-1 ring-black/5 sm:w-80">
+                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                      Notifications
+                    </p>
+                    <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-bold text-teal-700">
+                      {notifications.length} active
+                    </span>
+                  </div>
+
+                  {notifications.length === 0 ? (
+                    <div className="px-4 py-8 text-center text-xs text-slate-400">
+                      All caught up! No pending alerts.
+                    </div>
+                  ) : (
+                    <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
+                      {notifications.map((n) => (
+                        <NavLink
+                          key={n.id}
+                          to={n.to}
+                          onClick={() => setNotifOpen(false)}
+                          className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-slate-50"
+                        >
+                          <div
+                            className={`mt-0.5 flex h-7 w-7 flex-none items-center justify-center rounded-lg ${
+                              n.tone === 'amber'
+                                ? 'bg-amber-50 text-amber-600'
+                                : 'bg-sky-50 text-sky-600'
+                            }`}
+                          >
+                            {n.tone === 'amber' ? (
+                              <AlertTriangle className="h-3.5 w-3.5" />
+                            ) : (
+                              <ClipboardCheck className="h-3.5 w-3.5" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-bold text-slate-800">{n.title}</p>
+                            <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                              {n.subtitle}
+                            </p>
+                          </div>
+                        </NavLink>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             <div className="hidden h-7 w-[1px] bg-slate-200 sm:block" />
 
@@ -338,6 +471,105 @@ export function AppLayout() {
         <main className="mx-auto w-full min-w-0 max-w-[1600px] flex-1 p-4 md:p-6 xl:p-8">
           <Outlet />
         </main>
+
+        {/* Footer */}
+        <footer className="border-t border-slate-200/80 bg-white px-4 py-4 text-xs text-slate-500 md:px-6 xl:px-8 no-print">
+          <div className="mx-auto flex max-w-[1600px] flex-col items-center justify-between gap-2 sm:flex-row">
+            <p className="font-medium text-slate-600">
+              © {new Date().getFullYear()} Developed with{' '}
+              <span className="text-rose-500" aria-label="love">♥</span> by{' '}
+              <span className="font-bold text-teal-700">Sharif Ullah Dhali</span>
+            </p>
+            <div className="flex flex-wrap items-center gap-4 text-[11px] font-medium text-slate-400">
+              <span>Canteen Stock Management System</span>
+              <span className="hidden sm:inline">•</span>
+              <NavLink to="/dashboard" className="transition-colors hover:text-teal-600">
+                Dashboard
+              </NavLink>
+              <NavLink to="/settings" className="transition-colors hover:text-teal-600">
+                Settings
+              </NavLink>
+            </div>
+          </div>
+        </footer>
+
+        {/* Mobile Bottom Navigation */}
+        <nav
+          aria-label="Mobile Navigation"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200/90 bg-white/95 backdrop-blur lg:hidden no-print"
+        >
+          <div className="grid h-16 grid-cols-5 items-center px-1">
+            <NavLink
+              to="/dashboard"
+              className={({ isActive }) =>
+                `flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold transition-colors ${
+                  isActive ? 'text-teal-600' : 'text-slate-500 hover:text-slate-800'
+                }`
+              }
+            >
+              <LayoutDashboard className="h-4 w-4" />
+              <span>Home</span>
+            </NavLink>
+
+            <NavLink
+              to="/products"
+              className={({ isActive }) =>
+                `flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold transition-colors ${
+                  isActive ? 'text-teal-600' : 'text-slate-500 hover:text-slate-800'
+                }`
+              }
+            >
+              <Package className="h-4 w-4" />
+              <span>Products</span>
+            </NavLink>
+
+            <NavLink
+              to="/stock"
+              className={({ isActive }) =>
+                `flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold transition-colors ${
+                  isActive ? 'text-teal-600' : 'text-slate-500 hover:text-slate-800'
+                }`
+              }
+            >
+              <ArrowLeftRight className="h-4 w-4" />
+              <span>Stock</span>
+            </NavLink>
+
+            {userRole && ['admin', 'manager'].includes(userRole) ? (
+              <NavLink
+                to="/cash-balance"
+                className={({ isActive }) =>
+                  `flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold transition-colors ${
+                    isActive ? 'text-teal-600' : 'text-slate-500 hover:text-slate-800'
+                  }`
+                }
+              >
+                <Wallet className="h-4 w-4" />
+                <span>Cash</span>
+              </NavLink>
+            ) : (
+              <NavLink
+                to="/adjustments"
+                className={({ isActive }) =>
+                  `flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold transition-colors ${
+                    isActive ? 'text-teal-600' : 'text-slate-500 hover:text-slate-800'
+                  }`
+                }
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+                <span>Adjust</span>
+              </NavLink>
+            )}
+
+            <label
+              htmlFor="app-drawer"
+              className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold text-slate-500 transition-colors hover:text-slate-800"
+            >
+              <Menu className="h-4 w-4" />
+              <span>Menu</span>
+            </label>
+          </div>
+        </nav>
       </div>
 
       {/* Left Sidebar (lg:!overflow-visible prevents clipping the floating toggle button) */}

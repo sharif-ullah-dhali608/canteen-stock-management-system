@@ -19,7 +19,6 @@ export async function listUsers(query: Record<string, unknown>) {
 
   const [users, total] = await Promise.all([
     UserModel.find(filter)
-      .select('-profileImage')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -37,6 +36,7 @@ export async function createUser(
     password: string;
     role: UserRole;
     status?: 'active' | 'inactive';
+    profileImage?: string;
   },
   actorId: string,
   requestReference?: string,
@@ -53,6 +53,7 @@ export async function createUser(
     passwordHash,
     role: input.role,
     status: input.status ?? 'active',
+    profileImage: input.profileImage ?? '',
   });
 
   await recordAuditLog({

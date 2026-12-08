@@ -13,8 +13,12 @@ export default defineConfig({
       },
       includeAssets: [
         'csm-app-icon.png',
+        'pwa-192x192.png',
+        'pwa-512x512.png',
       ],
       manifest: {
+        id: '/',
+        start_url: '/',
         name: 'CSM',
         short_name: 'CSM',
         description: 'Canteen Inventory & Stock Management System',
@@ -23,10 +27,22 @@ export default defineConfig({
         display: 'standalone',
         icons: [
           {
-            src: 'csm-app-icon.png',
-            sizes: '1254x1254',
+            src: 'pwa-192x192.png',
+            sizes: '192x192',
             type: 'image/png',
-            purpose: 'any maskable',
+            purpose: 'any',
+          },
+          {
+            src: 'pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: 'pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
           },
         ],
       },

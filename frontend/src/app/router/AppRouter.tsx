@@ -23,6 +23,7 @@ import { StockCountsPage } from '@/features/stock-counts/StockCountsPage';
 import { StockPage } from '@/features/stock/StockPage';
 import { SuppliersPage } from '@/features/suppliers/SuppliersPage';
 import { UnitsPage } from '@/features/units/UnitsPage';
+import { UserGroupsPage } from '@/features/users/UserGroupsPage';
 import { UsersPage } from '@/features/users/UsersPage';
 
 export function AppRouter() {
@@ -60,6 +61,7 @@ export function AppRouter() {
             <Route path="/categories" element={<CategoriesPage />} />
             <Route path="/units" element={<UnitsPage />} />
             <Route path="/users" element={<UsersPage />} />
+            <Route path="/user-groups" element={<UserGroupsPage />} />
           </Route>
         </Route>
       </Route>

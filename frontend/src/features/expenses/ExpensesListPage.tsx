@@ -47,7 +47,7 @@ export function ExpensesListPage() {
       </div>
 
       {isError && <div role="alert" className="alert alert-error py-2 text-sm">{getErrorMessage(error)}</div>}
-      <div className="card overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="card overflow-hidden rounded-2xl border border-slate-200 border-l-4 border-l-teal-500 bg-white shadow-sm">
         <div className="overflow-x-auto">
           <table className="table table-sm">
             <thead>

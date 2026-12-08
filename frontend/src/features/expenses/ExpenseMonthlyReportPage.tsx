@@ -60,7 +60,7 @@ export function ExpenseMonthlyReportPage() {
         </div>
       )}
 
-      <div className="card overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="card overflow-hidden rounded-2xl border border-slate-200 border-l-4 border-l-teal-500 bg-white shadow-sm">
         <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3 font-semibold text-slate-800">
           <CalendarDays className="h-4 w-4 text-teal-700" />
           Monthly totals
