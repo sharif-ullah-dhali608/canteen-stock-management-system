@@ -15,6 +15,7 @@ const productSchema = z.object({
   description: z.string().optional(),
   categoryId: z.string().min(1, 'Category is required'),
   unitId: z.string().min(1, 'Unit is required'),
+  additionalUnitIds: z.array(z.string()).default([]),
   purchasePrice: z.coerce.number().min(0),
   minimumStock: z.coerce.number().min(0),
   reorderQuantity: z.coerce.number().min(0),
@@ -33,6 +34,7 @@ export function ProductsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Product | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [additionalQuantities, setAdditionalQuantities] = useState<Record<string, number>>({});
 
   const { data: productsData, isLoading } = useQuery({
     queryKey: ['products', search, categoryId],
@@ -62,25 +64,67 @@ export function ProductsPage() {
     register,
     handleSubmit,
     reset,
+    watch,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<ProductForm>({
     resolver: zodResolver(productSchema),
   });
 
+  const getAdditionalStockEntries = (unitIds: string[]) =>
+    unitIds
+      .map((unitId) => ({ unitId, quantity: additionalQuantities[unitId] ?? 0 }))
+      .filter((entry) => entry.quantity > 0);
+
   const saveMutation = useMutation({
     mutationFn: async (values: ProductForm) => {
       if (editing) {
-        return api.patch(`/products/${editing._id}`, values);
+        const result = await api.patch(`/products/${editing._id}`, values);
+        const entries = getAdditionalStockEntries(values.additionalUnitIds);
+        let completedEntries = 0;
+        for (const entry of entries) {
+          try {
+            await api.post('/stock/in', {
+              productId: editing._id,
+              ...entry,
+              reason: 'Other authorized addition',
+              notes: 'Added from product edit form',
+            });
+            completedEntries += 1;
+          } catch (error) {
+            const partialMessage =
+              completedEntries > 0
+                ? `${completedEntries} unit stock addition(s) succeeded before the next addition failed. `
+                : '';
+            throw new Error(
+              `Product details were saved. ${partialMessage}Stock addition failed: ${getErrorMessage(error)}`,
+            );
+          }
+        }
+        return result;
       }
-      return api.post('/products', values);
+      return api.post('/products', {
+        ...values,
+        additionalOpeningStock: getAdditionalStockEntries(values.additionalUnitIds),
+      });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['stock'] });
+      queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
       setModalOpen(false);
       setEditing(null);
+      setAdditionalQuantities({});
       reset();
     },
-    onError: (err) => setErrorMsg(getErrorMessage(err)),
+    onError: (err) => {
+      setErrorMsg(getErrorMessage(err));
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['stock'] });
+      queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+    },
   });
 
   const archiveMutation = useMutation({
@@ -91,12 +135,14 @@ export function ProductsPage() {
   const openCreate = () => {
     setEditing(null);
     setErrorMsg('');
+    setAdditionalQuantities({});
     reset({
       sku: '',
       name: '',
       description: '',
       categoryId: categories[0]?._id ?? '',
       unitId: units[0]?._id ?? '',
+      additionalUnitIds: [],
       purchasePrice: 0,
       minimumStock: 5,
       reorderQuantity: 10,
@@ -108,12 +154,22 @@ export function ProductsPage() {
   const openEdit = (p: Product) => {
     setEditing(p);
     setErrorMsg('');
+    setAdditionalQuantities({});
     reset({
       sku: p.sku,
       name: p.name,
       description: p.description,
       categoryId: typeof p.categoryId === 'object' ? p.categoryId._id : p.categoryId,
       unitId: typeof p.unitId === 'object' ? p.unitId._id : p.unitId,
+      additionalUnitIds: [
+        ...(p.additionalUnitIds ?? []).map((unit) => (typeof unit === 'object' ? unit._id : unit)),
+        ...(p.balances ?? []).map((balance) =>
+          balance.unit && typeof balance.unit === 'object' ? balance.unit._id : balance.unit,
+        ),
+      ].filter((unitId, index, all) => {
+        const primaryUnitId = typeof p.unitId === 'object' ? p.unitId._id : p.unitId;
+        return Boolean(unitId) && unitId !== primaryUnitId && all.indexOf(unitId) === index;
+      }) as string[],
       purchasePrice: p.purchasePrice,
       minimumStock: p.minimumStock,
       reorderQuantity: p.reorderQuantity,
@@ -189,9 +245,24 @@ export function ProductsPage() {
                     <td className="font-mono text-xs">{p.sku}</td>
                     <td className="font-medium">{p.name}</td>
                     <td>{typeof p.categoryId === 'object' ? p.categoryId?.name : ''}</td>
-                    <td>{typeof p.unitId === 'object' ? p.unitId?.symbol : ''}</td>
+                    <td>
+                      {[
+                        typeof p.unitId === 'object' ? p.unitId?.symbol : '',
+                        ...(p.additionalUnitIds ?? []).map((unit) =>
+                          typeof unit === 'object' ? unit.symbol : units.find((item) => item._id === unit)?.symbol ?? '',
+                        ),
+                      ].filter(Boolean).join(' / ')}
+                    </td>
                     <td>Tk {p.purchasePrice.toFixed(2)}</td>
-                    <td className="font-semibold">{p.currentStock ?? 0}</td>
+                    <td className="font-semibold">
+                      {(p.balances ?? []).map((balance) => {
+                        const symbol =
+                          balance.unit && typeof balance.unit === 'object'
+                            ? balance.unit.symbol
+                            : '';
+                        return `${balance.quantity} ${symbol}`;
+                      }).join(' / ') || `${p.currentStock ?? 0}`}
+                    </td>
                     <td>{p.minimumStock}</td>
                     <td>
                       <StatusBadge status={p.status} />
@@ -249,12 +320,76 @@ export function ProductsPage() {
                 </div>
                 <div className="form-control">
                   <label className="label py-1"><span className="label-text text-xs">Unit</span></label>
-                  <select className="select select-bordered select-sm" {...register('unitId')}>
+                  <select
+                    className="select select-bordered select-sm"
+                    {...register('unitId', {
+                      onChange: (event) => {
+                        setValue(
+                          'additionalUnitIds',
+                          (watch('additionalUnitIds') ?? []).filter((id) => id !== event.target.value),
+                        );
+                      },
+                    })}
+                  >
                     {units.map((u) => (
                       <option key={u._id} value={u._id}>{u.name} ({u.symbol})</option>
                     ))}
                   </select>
                 </div>
+              </div>
+              <div className="form-control">
+                <label className="label py-1">
+                  <span className="label-text text-xs">Additional Stock Units (optional)</span>
+                </label>
+                <p className="text-xs text-base-content/60 mb-2">
+                  Choose only if this product is also tracked in another unit, such as fish in kg and pcs.
+                </p>
+                <div className="flex flex-wrap gap-x-4 gap-y-2">
+                  {units
+                    .filter((unit) => unit._id !== watch('unitId'))
+                    .map((unit) => (
+                      <label key={unit._id} className="label cursor-pointer gap-2 py-0">
+                        <input
+                          type="checkbox"
+                          className="checkbox checkbox-sm"
+                          value={unit._id}
+                          {...register('additionalUnitIds')}
+                        />
+                        <span className="label-text text-sm">{unit.name} ({unit.symbol})</span>
+                      </label>
+                    ))}
+                </div>
+                {(watch('additionalUnitIds') ?? []).map((unitId) => {
+                  const unit = units.find((item) => item._id === unitId);
+                  if (!unit) return null;
+                  return (
+                    <div key={unitId} className="form-control mt-2">
+                      <label className="label py-1">
+                        <span className="label-text text-xs">
+                          {editing ? `Add ${unit.symbol} stock now` : `Opening stock (${unit.symbol})`}
+                        </span>
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className="input input-bordered input-sm"
+                        value={additionalQuantities[unitId] ?? 0}
+                        onChange={(event) =>
+                          setAdditionalQuantities({
+                            ...additionalQuantities,
+                            [unitId]: Number(event.target.value),
+                          })
+                        }
+                      />
+                    </div>
+                  );
+                })}
+                {editing && (watch('additionalUnitIds') ?? []).length > 0 && (
+                  <p className="text-xs text-base-content/60 mt-1">
+                    Entering a quantity adds it to the current stock; it does not replace the balance.
+                  </p>
+                )}
               </div>
               <div className="grid grid-cols-3 gap-3">
                 <div className="form-control">
@@ -272,8 +407,15 @@ export function ProductsPage() {
               </div>
               {!editing && (
                 <div className="form-control">
-                  <label className="label py-1"><span className="label-text text-xs">Opening Stock</span></label>
+                  <label className="label py-1">
+                    <span className="label-text text-xs">
+                      Opening Stock ({units.find((unit) => unit._id === watch('unitId'))?.symbol ?? ''})
+                    </span>
+                  </label>
                   <input type="number" step="0.01" className="input input-bordered input-sm" {...register('openingStock')} />
+                  <p className="text-xs text-base-content/60 mt-1">
+                    This is for the default unit only. Opening quantities for additional units can be entered above.
+                  </p>
                 </div>
               )}
               <div className="form-control">

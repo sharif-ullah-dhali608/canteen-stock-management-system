@@ -18,7 +18,12 @@ export async function listUsers(query: Record<string, unknown>) {
   }
 
   const [users, total] = await Promise.all([
-    UserModel.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    UserModel.find(filter)
+      .select('-profileImage')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
     UserModel.countDocuments(filter),
   ]);
 

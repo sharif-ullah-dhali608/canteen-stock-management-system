@@ -38,12 +38,16 @@ The frontend is served at `http://localhost:5173`; the API defaults to port `500
 | `JWT_ACCESS_EXPIRES_IN` | Defaults to `15m` | Access-token lifetime. |
 | `JWT_REFRESH_EXPIRES_IN` | Defaults to `7d` | Refresh-token lifetime. |
 | `FRONTEND_URL` | Defaults to `http://localhost:5173` | Comma-separated allowed frontend origins for credentialed CORS. |
+| `RESEND_API_KEY` | Required in production for password resets | Server-side Resend API key used to deliver reset links. |
+| `PASSWORD_RESET_FROM_EMAIL` | Required in production for password resets | Verified sender address for reset emails. |
 | `ADMIN_EMAIL` | Defaults to `admin@canteen.local` | Initial administrator email. |
 | `ADMIN_PASSWORD` | Development default exists; replace for production | Initial administrator password. |
 | `ADMIN_NAME` | Defaults to `System Admin` | Initial administrator display name. |
 | `VITE_API_BASE_URL` | Frontend defaults to local API | API URL embedded at frontend build time. For a same-origin reverse proxy use `/api/v1`. |
 
 Keep actual secrets in the host's secret manager or in a restricted server-side `.env`; never add them to GitHub. The bootstrap process creates/promotes the configured administrator only if no admin exists. Changing the environment password does not reset an already-existing admin while another admin is present.
+
+Password reset emails use Resend. Verify a sender domain in Resend, then set `RESEND_API_KEY` and `PASSWORD_RESET_FROM_EMAIL` in the backend host's environment. Set `FRONTEND_URL` to the frontend origin so emailed reset links open the correct site. Both Resend variables must be set together. In development without them, the API returns a one-time reset token for manual testing; production never returns reset tokens in API responses.
 
 ## Build and run
 

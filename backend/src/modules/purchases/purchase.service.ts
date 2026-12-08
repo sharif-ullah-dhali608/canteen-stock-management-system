@@ -1,12 +1,14 @@
 import { withTransaction } from '../../database/transaction';
 import { AppError } from '../../utils/AppError';
-import { roundCurrency, roundQuantity, toDecimal128 } from '../../utils/decimal';
+import { fromDecimal, roundCurrency, roundQuantity, toDecimal128 } from '../../utils/decimal';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination';
 import { recordAuditLog } from '../audit-logs/auditLog.service';
 import { ProductModel } from '../products/product.model';
-import { StockBalanceModel } from '../stock/stockBalance.model';
+import { assertProductUnitAllowed } from '../products/productUnits.service';
+import { increaseUnitBalance } from '../stock/stockBalance.service';
 import { StockMovementModel } from '../stock/stockMovement.model';
 import { SupplierModel } from '../suppliers/supplier.model';
+import { UnitModel } from '../units/unit.model';
 import { PurchaseModel } from './purchase.model';
 
 async function generatePurchaseNumber(): Promise<string> {
@@ -15,7 +17,7 @@ async function generatePurchaseNumber(): Promise<string> {
 }
 
 function computeTotals(
-  items: Array<{ productId: string; quantity: number; unitPrice: number }>,
+  items: Array<{ productId: string; unitId?: string; quantity: number; unitPrice: number }>,
   discount = 0,
   additionalCost = 0,
 ) {
@@ -25,6 +27,7 @@ function computeTotals(
     const subtotal = roundCurrency(qty * price);
     return {
       productId: item.productId,
+      unitId: item.unitId,
       quantity: toDecimal128(qty),
       unitPrice: price,
       subtotal,
@@ -64,7 +67,7 @@ export async function listPurchases(query: Record<string, unknown>) {
 export async function createPurchase(
   input: {
     supplierId: string;
-    items: Array<{ productId: string; quantity: number; unitPrice: number }>;
+    items: Array<{ productId: string; unitId?: string; quantity: number; unitPrice: number }>;
     discount?: number;
     additionalCost?: number;
     notes?: string;
@@ -81,7 +84,18 @@ export async function createPurchase(
     throw new AppError(404, 'One or more products not found', 'PRODUCT_NOT_FOUND');
   }
 
-  const totals = computeTotals(input.items, input.discount ?? 0, input.additionalCost ?? 0);
+  const productMap = new Map(products.map((product) => [product._id.toString(), product]));
+  const items = await Promise.all(
+    input.items.map(async (item) => {
+      const product = productMap.get(item.productId);
+      const unitId = item.unitId ?? product!.unitId.toString();
+      const unit = await UnitModel.findOne({ _id: unitId, status: 'active' }).lean();
+      if (!unit) throw new AppError(404, 'Active unit not found', 'UNIT_NOT_FOUND');
+      await assertProductUnitAllowed(product!, unitId);
+      return { ...item, unitId };
+    }),
+  );
+  const totals = computeTotals(items, input.discount ?? 0, input.additionalCost ?? 0);
   const purchaseNumber = await generatePurchaseNumber();
 
   const purchase = await PurchaseModel.create({
@@ -112,20 +126,31 @@ export async function createPurchase(
 export async function getPurchaseById(id: string) {
   const purchase = await PurchaseModel.findById(id)
     .populate('supplierId', 'name contactPerson phone email address')
-    .populate('items.productId', 'sku name unitId')
+    .populate({
+      path: 'items.productId',
+      select: 'sku name unitId',
+      populate: { path: 'unitId', select: 'symbol' },
+    })
+    .populate('items.unitId', 'name symbol')
     .populate('createdBy', 'fullName email')
     .populate('submittedBy', 'fullName email')
     .populate('receivedBy', 'fullName email')
     .lean({ getters: true });
   if (!purchase) throw new AppError(404, 'Purchase not found', 'NOT_FOUND');
-  return purchase;
+  return {
+    ...purchase,
+    items: purchase.items.map((item) => ({
+      ...item,
+      quantity: fromDecimal(item.quantity),
+    })),
+  };
 }
 
 export async function updatePurchase(
   id: string,
   input: {
     supplierId?: string;
-    items?: Array<{ productId: string; quantity: number; unitPrice: number }>;
+    items?: Array<{ productId: string; unitId?: string; quantity: number; unitPrice: number }>;
     discount?: number;
     additionalCost?: number;
     notes?: string;
@@ -149,6 +174,7 @@ export async function updatePurchase(
     input.items ??
     purchase.items.map((it) => ({
       productId: it.productId.toString(),
+      unitId: it.unitId?.toString(),
       quantity: it.quantity,
       unitPrice: it.unitPrice,
     }));
@@ -228,18 +254,32 @@ export async function receivePurchase(id: string, actorId: string, requestRefere
       throw new AppError(409, 'Purchase has already been received', 'PURCHASE_ALREADY_RECEIVED');
     }
 
+    const products = await ProductModel.find({
+      _id: { $in: updated.items.map((item) => item.productId) },
+    })
+      .select('unitId')
+      .session(session)
+      .lean();
+    const productMap = new Map(products.map((product) => [product._id.toString(), product]));
+
     for (const item of updated.items) {
       const qty = roundQuantity(Number(item.quantity));
-      await StockBalanceModel.findOneAndUpdate(
-        { productId: item.productId },
-        { $inc: { quantity: toDecimal128(qty) } },
-        { upsert: true, new: true, session },
+      const product = productMap.get(item.productId.toString());
+      if (!product) throw new AppError(404, 'Purchased product not found', 'PRODUCT_NOT_FOUND');
+      const unitId = item.unitId?.toString() ?? product.unitId.toString();
+      await increaseUnitBalance(
+        item.productId,
+        product.unitId,
+        unitId,
+        qty,
+        session,
       );
 
       await StockMovementModel.create(
         [
           {
             productId: item.productId,
+            unitId,
             movementType: 'purchase_in',
             quantity: toDecimal128(qty),
             referenceType: 'purchase',

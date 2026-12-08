@@ -83,6 +83,51 @@ describe('Authentication & RBAC Security', () => {
     expect(afterLogoutRes.status).toBe(401);
   });
 
+  it('allows an authenticated user to set and remove their profile image', async () => {
+    const loginRes = await request(app).post('/api/v1/auth/login').send({
+      email: env.ADMIN_EMAIL,
+      password: env.ADMIN_PASSWORD,
+    });
+    const token = loginRes.body.data.accessToken;
+    const profileImage = 'data:image/webp;base64,AAAA';
+
+    const updateRes = await request(app)
+      .patch('/api/v1/auth/profile-image')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ profileImage });
+    expect(updateRes.status).toBe(200);
+    expect(updateRes.body.data.profileImage).toBe(profileImage);
+
+    const removeRes = await request(app)
+      .patch('/api/v1/auth/profile-image')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ profileImage: '' });
+    expect(removeRes.status).toBe(200);
+    expect(removeRes.body.data.profileImage).toBe('');
+  });
+
+  it('resets a password with the development token and accepts the new password', async () => {
+    const requestResetRes = await request(app)
+      .post('/api/v1/auth/forgot-password')
+      .send({ email: env.ADMIN_EMAIL });
+
+    expect(requestResetRes.status).toBe(200);
+    const resetToken = requestResetRes.body.data.resetToken;
+    expect(resetToken).toBeTruthy();
+
+    const resetRes = await request(app)
+      .post('/api/v1/auth/reset-password')
+      .send({ token: resetToken, newPassword: 'NewPassword123!' });
+
+    expect(resetRes.status).toBe(200);
+
+    const loginRes = await request(app).post('/api/v1/auth/login').send({
+      email: env.ADMIN_EMAIL,
+      password: 'NewPassword123!',
+    });
+    expect(loginRes.status).toBe(200);
+  });
+
   it('blocks unauthorized and forbidden role access', async () => {
     const unauthRes = await request(app).get('/api/v1/products');
     expect(unauthRes.status).toBe(401);

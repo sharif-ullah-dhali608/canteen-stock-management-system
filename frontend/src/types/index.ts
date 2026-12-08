@@ -4,6 +4,7 @@ export interface User {
   _id: string;
   fullName: string;
   email: string;
+  profileImage?: string;
   role: UserRole;
   status: 'active' | 'inactive';
   createdAt?: string;
@@ -30,12 +31,17 @@ export interface Product {
   description: string;
   categoryId: { _id: string; name: string } | string;
   unitId: { _id: string; name: string; symbol: string } | string;
+  additionalUnitIds?: Array<{ _id: string; name: string; symbol: string } | string>;
   purchasePrice: number;
   minimumStock: number;
   reorderQuantity: number;
   imageUrl?: string;
   status: 'active' | 'inactive' | 'archived';
   currentStock?: number;
+  balances?: Array<{
+    unit: { _id: string; name?: string; symbol: string } | string | null;
+    quantity: number;
+  }>;
 }
 
 export interface Supplier {
@@ -50,7 +56,15 @@ export interface Supplier {
 }
 
 export interface PurchaseItem {
-  productId: { _id: string; sku: string; name: string } | string;
+  productId:
+    | {
+        _id: string;
+        sku: string;
+        name: string;
+        unitId?: { symbol: string } | string;
+      }
+    | string;
+  unitId?: { _id: string; name: string; symbol: string } | string | null;
   quantity: number;
   unitPrice: number;
   subtotal: number;
@@ -79,10 +93,15 @@ export interface StockItem {
   name: string;
   category: { _id: string; name: string } | null;
   unit: { _id: string; name: string; symbol: string } | null;
+  allowedUnits?: Array<{ _id: string; name: string; symbol: string } | string>;
   purchasePrice: number;
   minimumStock: number;
   reorderQuantity: number;
   currentStock: number;
+  balances?: Array<{
+    unit: { _id: string; name: string; symbol: string } | string | null;
+    quantity: number;
+  }>;
   stockValue: number;
   isLowStock: boolean;
   isOutOfStock: boolean;
@@ -91,7 +110,15 @@ export interface StockItem {
 
 export interface StockMovement {
   _id: string;
-  productId: { _id: string; sku: string; name: string } | string;
+  unitId?: { _id: string; name: string; symbol: string } | string | null;
+  productId:
+    | {
+        _id: string;
+        sku: string;
+        name: string;
+        unitId?: { symbol: string } | string;
+      }
+    | string;
   movementType: string;
   quantity: number;
   referenceType: string;

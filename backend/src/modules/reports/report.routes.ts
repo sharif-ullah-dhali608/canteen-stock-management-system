@@ -64,28 +64,67 @@ router.get(
     const products = await ProductModel.find(productFilter)
       .populate('categoryId', 'name')
       .populate('unitId', 'name symbol')
+      .populate('additionalUnitIds', 'name symbol')
       .sort({ name: 1 })
       .lean();
-    const balances = await StockBalanceModel.find().lean();
-    const balanceMap = new Map(
-      balances.map((b) => [b.productId.toString(), fromDecimal(b.quantity)]),
-    );
+    const balances = await StockBalanceModel.find()
+      .populate('additionalBalances.unitId', 'symbol')
+      .lean();
+    const balanceMap = new Map(balances.map((balance) => [balance.productId.toString(), balance]));
 
     const rows = products.map((p) => {
-      const qty = balanceMap.get(p._id.toString()) ?? 0;
+      const balance = balanceMap.get(p._id.toString());
+      const qty = balance ? fromDecimal(balance.quantity) : 0;
       const cat = p.categoryId as unknown as { name?: string } | null;
       const unit = p.unitId as unknown as { name?: string; symbol?: string } | null;
+      const configuredUnitIds = new Set(
+        (p.additionalUnitIds ?? []).map((additionalUnit) => {
+          const value = additionalUnit as unknown as { _id?: unknown };
+          return String(value?._id ?? additionalUnit);
+        }),
+      );
+      const allBalances = [
+        { quantity: qty, symbol: unit?.symbol ?? '' },
+        ...(p.additionalUnitIds ?? []).map((additionalUnit) => {
+          const value = additionalUnit as unknown as { _id?: unknown; symbol?: string };
+          const storedBalance = balance?.additionalBalances.find((entry) => {
+            const entryUnit = entry.unitId as unknown as { _id?: unknown };
+            return String(entryUnit?._id ?? entry.unitId) === String(value?._id ?? additionalUnit);
+          });
+          return {
+            quantity: storedBalance ? fromDecimal(storedBalance.quantity) : 0,
+            symbol: value?.symbol ?? '',
+          };
+        }),
+        ...(balance?.additionalBalances ?? [])
+          .filter((entry) => {
+            const value = entry.unitId as unknown as { _id?: unknown };
+            return !configuredUnitIds.has(String(value?._id ?? entry.unitId));
+          })
+          .map((entry) => ({
+            quantity: fromDecimal(entry.quantity),
+            symbol:
+              typeof entry.unitId === 'object' && entry.unitId !== null
+                ? (entry.unitId as unknown as { symbol?: string }).symbol ?? ''
+                : '',
+          })),
+      ];
       return {
         productId: p._id,
         sku: p.sku,
         name: p.name,
         category: cat?.name ?? '',
         unit: unit?.symbol ?? '',
-        currentStock: qty,
+        currentStock: allBalances.map((entry) => `${entry.quantity} ${entry.symbol}`).join(' / '),
         minimumStock: p.minimumStock,
         purchasePrice: p.purchasePrice,
         stockValue: roundCurrency(qty * p.purchasePrice),
-        status: qty <= 0 ? 'out_of_stock' : qty <= p.minimumStock ? 'low_stock' : 'in_stock',
+        status:
+          allBalances.every((entry) => entry.quantity <= 0)
+            ? 'out_of_stock'
+            : qty > 0 && qty <= p.minimumStock
+              ? 'low_stock'
+              : 'in_stock',
       };
     });
 
@@ -157,6 +196,7 @@ async function queryMovementsReport(
 
   const rawMovements = await StockMovementModel.find(filter)
     .populate('productId', 'sku name')
+    .populate('unitId', 'symbol')
     .populate('createdBy', 'fullName email')
     .sort({ createdAt: -1 })
     .limit(1000)
@@ -170,12 +210,14 @@ async function queryMovementsReport(
   const csvRows = movements.map((m) => {
     const prod = m.productId as unknown as { sku?: string; name?: string } | null;
     const user = m.createdBy as unknown as { fullName?: string } | null;
+    const unit = m.unitId as unknown as { symbol?: string } | null;
     return {
       date: m.createdAt,
       sku: prod?.sku ?? '',
       product: prod?.name ?? '',
       movementType: m.movementType,
       quantity: fromDecimal(m.quantity),
+      unit: unit?.symbol ?? '',
       reason: m.reason,
       notes: m.notes,
       performedBy: user?.fullName ?? '',

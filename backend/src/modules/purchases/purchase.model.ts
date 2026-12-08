@@ -5,6 +5,7 @@ export type PurchaseStatus = 'draft' | 'submitted' | 'approved' | 'received' | '
 
 export interface IPurchaseItem {
   productId: mongoose.Types.ObjectId;
+  unitId?: mongoose.Types.ObjectId | null;
   quantity: number;
   unitPrice: number;
   subtotal: number;
@@ -36,6 +37,7 @@ export interface IPurchase extends Document {
 const purchaseItemSchema = new Schema<IPurchaseItem>(
   {
     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+    unitId: { type: Schema.Types.ObjectId, ref: 'Unit', default: null },
     quantity: { type: Schema.Types.Decimal128 as unknown as NumberConstructor, required: true, get: fromDecimal },
     unitPrice: { type: Number, required: true, min: 0 },
     subtotal: { type: Number, required: true, min: 0 },

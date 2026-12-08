@@ -6,6 +6,7 @@ export interface IProduct extends Document {
   description: string;
   categoryId: mongoose.Types.ObjectId;
   unitId: mongoose.Types.ObjectId;
+  additionalUnitIds: mongoose.Types.ObjectId[];
   purchasePrice: number;
   minimumStock: number;
   reorderQuantity: number;
@@ -22,6 +23,7 @@ const productSchema = new Schema<IProduct>(
     description: { type: String, default: '', trim: true },
     categoryId: { type: Schema.Types.ObjectId, ref: 'Category', required: true, index: true },
     unitId: { type: Schema.Types.ObjectId, ref: 'Unit', required: true },
+    additionalUnitIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Unit' }], default: [] },
     purchasePrice: { type: Number, required: true, min: 0 },
     minimumStock: { type: Number, required: true, min: 0, default: 0 },
     reorderQuantity: { type: Number, required: true, min: 0, default: 0 },

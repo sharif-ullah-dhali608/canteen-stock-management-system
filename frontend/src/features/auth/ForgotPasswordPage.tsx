@@ -103,8 +103,8 @@ export function ForgotPasswordPage() {
         </form>
 
         <div className="mt-6 rounded-xl bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-500">
-          Password-reset email delivery is not configured yet. In production, contact your
-          administrator for a reset token.
+          Reset links expire after 30 minutes. In local development, use the reset token shown
+          after submitting your email.
         </div>
         <p className="mt-6 text-center text-sm text-slate-500">
           Already have a token?{' '}

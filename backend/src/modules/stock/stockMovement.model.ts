@@ -16,6 +16,7 @@ export type MovementType = (typeof MOVEMENT_TYPES)[number];
 
 export interface IStockMovement extends Document {
   productId: mongoose.Types.ObjectId;
+  unitId?: mongoose.Types.ObjectId | null;
   movementType: MovementType;
   quantity: number;
   referenceType: string;
@@ -31,6 +32,7 @@ export interface IStockMovement extends Document {
 const stockMovementSchema = new Schema<IStockMovement>(
   {
     productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true, index: true },
+    unitId: { type: Schema.Types.ObjectId, ref: 'Unit', default: null },
     movementType: { type: String, enum: MOVEMENT_TYPES, required: true, index: true },
     quantity: { type: Schema.Types.Decimal128 as unknown as NumberConstructor, required: true, get: fromDecimal },
     referenceType: { type: String, required: true, trim: true },

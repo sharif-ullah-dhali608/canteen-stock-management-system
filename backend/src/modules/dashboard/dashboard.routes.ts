@@ -30,7 +30,21 @@ router.get(
       ]);
 
     const balanceMap = new Map(
-      balances.map((b) => [b.productId.toString(), fromDecimal(b.quantity)]),
+      balances.map((balance) => [
+        balance.productId.toString(),
+        {
+          defaultQuantity: fromDecimal(balance.quantity),
+          totalQuantity:
+            fromDecimal(balance.quantity) +
+            (balance.additionalBalances ?? []).reduce(
+              (total, entry) => total + fromDecimal(entry.quantity),
+              0,
+            ),
+          hasStock:
+            fromDecimal(balance.quantity) > 0 ||
+            (balance.additionalBalances ?? []).some((entry) => fromDecimal(entry.quantity) > 0),
+        },
+      ]),
     );
 
     let totalStockQuantity = 0;
@@ -39,11 +53,12 @@ router.get(
     let outOfStockCount = 0;
 
     for (const p of products) {
-      const qty = balanceMap.get(p._id.toString()) ?? 0;
-      totalStockQuantity += qty;
-      totalInventoryValue += qty * p.purchasePrice;
-      if (qty <= 0) outOfStockCount++;
-      else if (qty <= p.minimumStock) lowStockCount++;
+      const balance = balanceMap.get(p._id.toString());
+      const defaultQuantity = balance?.defaultQuantity ?? 0;
+      totalStockQuantity += balance?.totalQuantity ?? 0;
+      totalInventoryValue += defaultQuantity * p.purchasePrice;
+      if (!balance?.hasStock) outOfStockCount++;
+      else if (defaultQuantity > 0 && defaultQuantity <= p.minimumStock) lowStockCount++;
     }
 
     let todayStockIn = 0;
@@ -88,6 +103,7 @@ router.get(
   asyncHandler(async (_req: Request, res: Response) => {
     const movements = await StockMovementModel.find()
       .populate('productId', 'sku name')
+      .populate('unitId', 'symbol')
       .populate('createdBy', 'fullName')
       .sort({ createdAt: -1 })
       .limit(10)

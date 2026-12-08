@@ -148,13 +148,15 @@ export function DashboardPage() {
                         m.productId && typeof m.productId === 'object'
                           ? m.productId.name
                           : (m.productId ?? 'Unknown');
+                      const unitSymbol =
+                        m.unitId && typeof m.unitId === 'object' ? m.unitId.symbol : '';
                       return (
                         <tr key={m._id}>
                           <td>{productName}</td>
                           <td>
                             <StatusBadge status={m.movementType} />
                           </td>
-                          <td className="font-semibold">{qty}</td>
+                          <td className="font-semibold">{qty} {unitSymbol}</td>
                           <td className="text-xs text-base-content/60">
                             {new Date(m.createdAt).toLocaleDateString()}
                           </td>

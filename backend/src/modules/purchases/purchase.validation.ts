@@ -4,6 +4,7 @@ const objectIdString = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid ObjectId')
 
 const purchaseItemSchema = z.object({
   productId: objectIdString,
+  unitId: objectIdString.optional(),
   quantity: z.coerce.number().positive('Quantity must be greater than zero'),
   unitPrice: z.coerce.number().min(0, 'Unit price cannot be negative'),
 });

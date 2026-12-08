@@ -6,7 +6,10 @@ import { AppError } from '../../utils/AppError';
 import { sendPaginated, sendSuccess } from '../../utils/apiResponse';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination';
+import { PurchaseModel } from '../purchases/purchase.model';
 import { ProductModel } from '../products/product.model';
+import { StockBalanceModel } from '../stock/stockBalance.model';
+import { StockMovementModel } from '../stock/stockMovement.model';
 import { UnitModel } from './unit.model';
 import { createUnitSchema, updateUnitSchema } from './unit.validation';
 
@@ -59,12 +62,15 @@ router.delete(
     const unit = await UnitModel.findById(req.params.id);
     if (!unit) throw new AppError(404, 'Unit not found', 'NOT_FOUND');
 
-    const activeProducts = await ProductModel.countDocuments({
-      unitId: unit._id,
-      status: { $ne: 'archived' },
-    });
-    if (activeProducts > 0) {
-      throw new AppError(409, 'Cannot archive unit used by active products', 'UNIT_IN_USE');
+    const [activeProducts, configuredProducts, balances, movements, purchases] = await Promise.all([
+      ProductModel.countDocuments({ unitId: unit._id, status: { $ne: 'archived' } }),
+      ProductModel.countDocuments({ additionalUnitIds: unit._id, status: { $ne: 'archived' } }),
+      StockBalanceModel.countDocuments({ 'additionalBalances.unitId': unit._id }),
+      StockMovementModel.countDocuments({ unitId: unit._id }),
+      PurchaseModel.countDocuments({ 'items.unitId': unit._id }),
+    ]);
+    if (activeProducts + configuredProducts + balances + movements + purchases > 0) {
+      throw new AppError(409, 'Cannot archive a unit used by products or inventory records', 'UNIT_IN_USE');
     }
 
     unit.status = 'archived';

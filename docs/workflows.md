@@ -4,10 +4,11 @@ All workflow actions are performed by the backend API. The frontend does not wri
 
 ## Product creation and opening stock
 
-1. An admin creates a product with SKU, category, unit, price, thresholds, and optional opening quantity.
-2. The service validates the category/unit and unique SKU.
-3. Product, initial balance, optional `opening_stock` movement, and audit record are written in one transaction.
-4. A zero opening quantity creates a zero balance but no movement.
+1. An admin creates a product with SKU, category, a default unit, optional additional stock units, price, thresholds, and opening quantities. Opening quantities can be entered for the default unit and each enabled additional unit. When editing an existing product, entered additional-unit quantities are added to its balance; they do not overwrite it.
+2. Each product has a default balance plus independent balances for its configured additional units (for example, Fish can show `5 kg / 30 pcs`). Balances do not convert into one another: receiving or using pieces changes only the `pcs` balance; the `kg` balance changes only when a `kg` movement is recorded. Minimum-stock alerts and stock value use the default unit and its configured price.
+3. The service validates the category/unit and unique SKU.
+4. Product, initial balance, optional `opening_stock` movement, and audit record are written in one transaction.
+5. A zero opening quantity creates a zero balance but no movement.
 
 ## Purchase lifecycle
 
@@ -20,7 +21,7 @@ draft -> submitted -> received
 ```
 
 1. An admin or manager creates a draft purchase with a supplier and one or more product items.
-2. The service calculates item subtotals and purchase totals. Draft creation does not change stock.
+2. Each item's unit must be enabled for that product. Its quantity and unit price use the selected unit. The service calculates item subtotals and purchase totals. Draft creation does not change stock.
 3. The purchase can be edited only while it is a draft.
 4. A draft can be submitted. The current API has no purchase-approval endpoint, although the model permits an `approved` status.
 5. A submitted (or already-approved) purchase is received in a transaction. The service conditionally changes its status, increments each product balance, creates one `purchase_in` movement per item, and writes an audit record.
@@ -29,14 +30,14 @@ draft -> submitted -> received
 
 ## Manual stock-in
 
-1. Admin or stock manager submits product, positive quantity, reason, and optional reference/notes/idempotency key.
-2. The service validates the product and quantity.
+1. Admin or stock manager submits product, one of its enabled units, positive quantity, reason, and optional reference/notes/idempotency key. A cut/processed output can be recorded in `pcs` without changing the product's `kg` balance.
+2. The service validates the product, enabled unit, and quantity.
 3. In a transaction it increments the balance, creates an immutable movement (`opening_stock` for the exact reason `Opening stock`, otherwise `stock_in`), and records an audit event.
 4. A repeated idempotency key reuses the recorded movement rather than applying the increment again.
 
 ## Manual stock-out
 
-1. Admin or stock manager submits product, positive quantity, reason, and optional movement type, reference, notes, image URL, and idempotency key.
+1. Admin or stock manager submits product, one of its enabled units, positive quantity, reason, and optional movement type, reference, notes, image URL, and idempotency key. Only the selected unit balance is decreased.
 2. A conditional update only decrements the balance if enough stock exists; otherwise the operation fails with `INSUFFICIENT_STOCK`.
 3. The transaction creates a `stock_out`, `damaged_out`, or `expired_out` movement and an audit record.
 4. A repeated idempotency key does not apply the decrement a second time.

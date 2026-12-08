@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, Plus } from 'lucide-react';
+import { Archive, Plus, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { api, getErrorMessage } from '@/lib/api';
@@ -30,6 +30,12 @@ export function UnitsPage() {
 
   const archiveMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/units/${id}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['units'] }),
+    onError: (err) => setErrorMsg(getErrorMessage(err)),
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: (id: string) => api.patch(`/units/${id}`, { status: 'active' }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['units'] }),
     onError: (err) => setErrorMsg(getErrorMessage(err)),
   });
@@ -81,12 +87,23 @@ export function UnitsPage() {
                   <td className="font-mono">{u.symbol}</td>
                   <td><StatusBadge status={u.status} /></td>
                   <td>
-                    {u.status === 'active' && (
+                    {u.status === 'active' ? (
                       <button
                         onClick={() => archiveMutation.mutate(u._id)}
                         className="btn btn-ghost btn-xs text-error"
+                        title="Archive"
                       >
                         <Archive className="w-3.5 h-3.5" />
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => restoreMutation.mutate(u._id)}
+                        className="btn btn-ghost btn-xs text-success"
+                        title="Reactivate"
+                        aria-label={`Reactivate ${u.name}`}
+                        disabled={restoreMutation.isPending}
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </td>

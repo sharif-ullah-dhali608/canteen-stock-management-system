@@ -5,6 +5,7 @@ import { ApiResponse, User, UserRole } from '@/types';
 interface AuthContextValue {
   user: User | null;
   isLoading: boolean;
+  updateUser: (user: User) => void;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   hasRole: (...roles: UserRole[]) => boolean;
@@ -42,6 +43,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(loggedUser);
   }, []);
 
+  const updateUser = useCallback((updatedUser: User) => {
+    setUser(updatedUser);
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       const refreshToken = localStorage.getItem('canteen_refresh_token');
@@ -63,7 +68,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, login, logout, hasRole }}>
+    <AuthContext.Provider value={{ user, isLoading, updateUser, login, logout, hasRole }}>
       {children}
     </AuthContext.Provider>
   );

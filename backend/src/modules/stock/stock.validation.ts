@@ -4,6 +4,7 @@ const objectIdString = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid ObjectId')
 
 export const stockInSchema = z.object({
   productId: objectIdString,
+  unitId: objectIdString.optional(),
   quantity: z.coerce.number().positive('Quantity must be greater than zero'),
   reason: z.string().min(1).max(200).trim(),
   reference: z.string().max(100).trim().optional().default(''),
@@ -13,6 +14,7 @@ export const stockInSchema = z.object({
 
 export const stockOutSchema = z.object({
   productId: objectIdString,
+  unitId: objectIdString.optional(),
   quantity: z.coerce.number().positive('Quantity must be greater than zero'),
   reason: z.string().min(1).max(200).trim(),
   movementType: z.enum(['stock_out', 'damaged_out', 'expired_out']).optional(),

@@ -82,14 +82,17 @@ describe('Inventory & Transaction Integrity', () => {
   });
 
   it('enforces unique SKU, atomic purchase receiving, and prevents duplicate receive', async () => {
+    const pieceUnit = await UnitModel.findOne({ symbol: 'pcs' }).lean();
+    expect(pieceUnit).toBeTruthy();
     const prodRes = await request(app)
       .post('/api/v1/products')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
         sku: 'PRD-001',
-        name: 'Rice',
+        name: 'Fish',
         categoryId,
         unitId,
+        additionalUnitIds: [pieceUnit!._id.toString()],
         purchasePrice: 65,
         minimumStock: 10,
         reorderQuantity: 25,
@@ -120,6 +123,7 @@ describe('Inventory & Transaction Integrity', () => {
         items: [{ productId, quantity: 10.25, unitPrice: 65 }],
       });
     expect(poRes.status).toBe(201);
+    expect(typeof poRes.body.data.items[0].quantity).toBe('number');
     const poId = poRes.body.data._id;
 
     let stockRes = await request(app)
@@ -142,6 +146,9 @@ describe('Inventory & Transaction Integrity', () => {
       .get(`/api/v1/stock/${productId}`)
       .set('Authorization', `Bearer ${managerToken}`);
     expect(stockRes.body.data.currentStock).toBe(15.75);
+    expect(stockRes.body.data.balances).toEqual(
+      expect.arrayContaining([expect.objectContaining({ quantity: 0 })]),
+    );
 
     // Duplicate receive must fail
     const dupReceiveRes = await request(app)
@@ -211,6 +218,100 @@ describe('Inventory & Transaction Integrity', () => {
 
     // Stock movements are immutable
     await expect(StockMovementModel.deleteMany({})).rejects.toThrow();
+  });
+
+  it('keeps independent balances per unit for one product', async () => {
+    const pieceUnit = await UnitModel.findOne({ symbol: 'pcs' }).lean();
+    expect(pieceUnit).toBeTruthy();
+    const fishRes = await request(app)
+      .post('/api/v1/products')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        sku: 'FISH-001',
+        name: 'Fish',
+        categoryId,
+        unitId,
+        additionalUnitIds: [pieceUnit!._id.toString()],
+        additionalOpeningStock: [{ unitId: pieceUnit!._id.toString(), quantity: 10 }],
+        purchasePrice: 100,
+        openingStock: 5,
+      });
+    const fishId = fishRes.body.data._id;
+
+    const initialStockRes = await request(app)
+      .get('/api/v1/stock')
+      .query({ search: 'Fish' })
+      .set('Authorization', `Bearer ${managerToken}`);
+    expect(initialStockRes.body.data[0].balances).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ quantity: 5 }),
+        expect.objectContaining({ quantity: 10 }),
+      ]),
+    );
+
+    const preparedRes = await request(app)
+      .post('/api/v1/stock/in')
+      .set('Authorization', `Bearer ${stockManagerToken}`)
+      .send({
+        productId: fishId,
+        unitId: pieceUnit!._id.toString(),
+        quantity: 20,
+        reason: 'Prepared / cut product',
+      });
+    expect(preparedRes.status).toBe(201);
+    expect(preparedRes.body.data.balance).toBe(30);
+
+    const usePiecesRes = await request(app)
+      .post('/api/v1/stock/out')
+      .set('Authorization', `Bearer ${stockManagerToken}`)
+      .send({
+        productId: fishId,
+        unitId: pieceUnit!._id.toString(),
+        quantity: 10,
+        reason: 'Internal consumption',
+      });
+    expect(usePiecesRes.status).toBe(201);
+    expect(usePiecesRes.body.data.balance).toBe(20);
+
+    const stockRes = await request(app)
+      .get(`/api/v1/stock/${fishId}`)
+      .set('Authorization', `Bearer ${managerToken}`);
+    expect(stockRes.body.data.balances).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ quantity: 5 }),
+        expect.objectContaining({ quantity: 20 }),
+      ]),
+    );
+    expect(
+      stockRes.body.data.balances.map((balance: { unit: { symbol: string } }) => balance.unit.symbol),
+    ).toEqual(expect.arrayContaining(['kg', 'pcs']));
+  });
+
+  it('rejects units that are not enabled for a product', async () => {
+    const pieceUnit = await UnitModel.findOne({ symbol: 'pcs' }).lean();
+    expect(pieceUnit).toBeTruthy();
+    const riceRes = await request(app)
+      .post('/api/v1/products')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        sku: 'RICE-KG-ONLY',
+        name: 'Rice',
+        categoryId,
+        unitId,
+        purchasePrice: 65,
+        openingStock: 50,
+      });
+    const stockInRes = await request(app)
+      .post('/api/v1/stock/in')
+      .set('Authorization', `Bearer ${stockManagerToken}`)
+      .send({
+        productId: riceRes.body.data._id,
+        unitId: pieceUnit!._id.toString(),
+        quantity: 1,
+        reason: 'Other authorized addition',
+      });
+    expect(stockInRes.status).toBe(400);
+    expect(stockInRes.body.error.code).toBe('UNIT_NOT_ALLOWED');
   });
 
   it('rejects stale adjustment requests after newer stock movements', async () => {

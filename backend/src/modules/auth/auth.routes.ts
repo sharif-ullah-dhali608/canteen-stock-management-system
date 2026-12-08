@@ -11,6 +11,7 @@ import {
   refreshSchema,
   registerSchema,
   resetPasswordSchema,
+  updateProfileImageSchema,
 } from './auth.validation';
 
 const router = Router();
@@ -45,5 +46,11 @@ router.post(
 );
 router.post('/reset-password', validate(resetPasswordSchema), authController.resetPassword);
 router.get('/me', authenticate, authController.me);
+router.patch(
+  '/profile-image',
+  authenticate,
+  validate(updateProfileImageSchema),
+  authController.updateProfileImage,
+);
 
 export default router;

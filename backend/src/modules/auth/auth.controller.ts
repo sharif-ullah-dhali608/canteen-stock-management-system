@@ -62,3 +62,12 @@ export const me = asyncHandler(async (req: Request, res: Response) => {
   const user = await authService.getCurrentUser(req.user!.id);
   sendSuccess(res, user, 'Current user profile');
 });
+
+export const updateProfileImage = asyncHandler(async (req: Request, res: Response) => {
+  const user = await authService.updateProfileImage(
+    req.user!.id,
+    req.body.profileImage,
+    req.requestId,
+  );
+  sendSuccess(res, user, 'Profile image updated successfully');
+});

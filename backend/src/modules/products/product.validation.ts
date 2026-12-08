@@ -8,6 +8,15 @@ export const createProductSchema = z.object({
   description: z.string().max(1000).trim().optional().default(''),
   categoryId: objectIdString,
   unitId: objectIdString,
+  additionalUnitIds: z.array(objectIdString).refine((ids) => new Set(ids).size === ids.length, {
+    message: 'Additional units must be unique',
+  }).optional().default([]),
+  additionalOpeningStock: z.array(z.object({
+    unitId: objectIdString,
+    quantity: z.coerce.number().positive('Quantity must be greater than zero'),
+  })).refine((entries) => new Set(entries.map((entry) => entry.unitId)).size === entries.length, {
+    message: 'Opening stock units must be unique',
+  }).optional().default([]),
   purchasePrice: z.coerce.number().min(0),
   minimumStock: z.coerce.number().min(0).default(0),
   reorderQuantity: z.coerce.number().min(0).default(0),
@@ -22,6 +31,9 @@ export const updateProductSchema = z.object({
   description: z.string().max(1000).trim().optional(),
   categoryId: objectIdString.optional(),
   unitId: objectIdString.optional(),
+  additionalUnitIds: z.array(objectIdString).refine((ids) => new Set(ids).size === ids.length, {
+    message: 'Additional units must be unique',
+  }).optional(),
   purchasePrice: z.coerce.number().min(0).optional(),
   minimumStock: z.coerce.number().min(0).optional(),
   reorderQuantity: z.coerce.number().min(0).optional(),

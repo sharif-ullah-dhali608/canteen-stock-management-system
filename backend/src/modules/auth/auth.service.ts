@@ -5,6 +5,7 @@ import { env } from '../../config/env';
 import { AppError } from '../../utils/AppError';
 import { recordAuditLog } from '../audit-logs/auditLog.service';
 import { IUser, UserModel } from '../users/user.model';
+import { sendPasswordResetEmail } from './passwordResetEmail';
 import { RefreshTokenModel } from './refreshToken.model';
 
 function hashToken(token: string): string {
@@ -150,6 +151,15 @@ export async function logoutUser(rawRefreshToken?: string) {
 }
 
 export async function requestPasswordReset(email: string) {
+  const emailConfigured = Boolean(env.RESEND_API_KEY && env.PASSWORD_RESET_FROM_EMAIL);
+  if (env.NODE_ENV === 'production' && !emailConfigured) {
+    throw new AppError(
+      503,
+      'Password reset email is not configured. Contact the administrator.',
+      'EMAIL_NOT_CONFIGURED',
+    );
+  }
+
   const user = await UserModel.findOne({ email });
   if (!user) {
     // Do not leak user existence
@@ -161,9 +171,22 @@ export async function requestPasswordReset(email: string) {
   user.resetTokenExpiresAt = new Date(Date.now() + 30 * 60 * 1000);
   await user.save();
 
+  if (emailConfigured) {
+    const frontendOrigin = env.FRONTEND_URL.split(',')[0].trim().replace(/\/+$/, '');
+    const resetUrl = `${frontendOrigin}/reset-password?token=${encodeURIComponent(rawToken)}`;
+    try {
+      await sendPasswordResetEmail(user.email, resetUrl);
+    } catch (error) {
+      user.resetTokenHash = null;
+      user.resetTokenExpiresAt = null;
+      await user.save();
+      throw error;
+    }
+  }
+
   return {
     message: 'If the email exists, password reset instructions have been generated.',
-    ...(env.NODE_ENV !== 'production' ? { resetToken: rawToken } : {}),
+    ...(!emailConfigured && env.NODE_ENV !== 'production' ? { resetToken: rawToken } : {}),
   };
 }
 
@@ -195,5 +218,30 @@ export async function getCurrentUser(userId: string) {
   if (!user) {
     throw new AppError(404, 'User not found', 'NOT_FOUND');
   }
+  return user.toJSON();
+}
+
+export async function updateProfileImage(
+  userId: string,
+  profileImage: string,
+  requestReference?: string,
+) {
+  const user = await UserModel.findById(userId);
+  if (!user) throw new AppError(404, 'User not found', 'NOT_FOUND');
+
+  const hadProfileImage = Boolean(user.profileImage);
+  user.profileImage = profileImage;
+  await user.save();
+
+  await recordAuditLog({
+    userId: user._id,
+    action: profileImage ? 'PROFILE_IMAGE_UPDATED' : 'PROFILE_IMAGE_REMOVED',
+    entityType: 'user',
+    entityId: user._id,
+    oldData: { hasProfileImage: hadProfileImage },
+    newData: { hasProfileImage: Boolean(profileImage) },
+    requestReference,
+  });
+
   return user.toJSON();
 }

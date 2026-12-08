@@ -4,12 +4,13 @@ import { useState } from 'react';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { useAuth } from '@/features/auth/AuthContext';
 import { api, getErrorMessage } from '@/lib/api';
-import { PaginatedResponse, StockItem, StockMovement } from '@/types';
+import { PaginatedResponse, StockItem, StockMovement, Unit } from '@/types';
 
 const STOCK_IN_REASONS = [
   'Opening stock',
   'Return to inventory',
   'Purchase received',
+  'Prepared / cut product',
   'Approved adjustment',
   'Other authorized addition',
 ];
@@ -30,6 +31,7 @@ export function StockPage() {
   const [tab, setTab] = useState<'balances' | 'movements'>('balances');
   const [modalMode, setModalMode] = useState<'in' | 'out' | null>(null);
   const [productId, setProductId] = useState('');
+  const [unitId, setUnitId] = useState('');
   const [quantity, setQuantity] = useState(1);
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
@@ -49,6 +51,30 @@ export function StockPage() {
     enabled: tab === 'movements',
   });
 
+  const { data: units = [] } = useQuery({
+    queryKey: ['units-active'],
+    queryFn: async () =>
+      (
+        await api.get<PaginatedResponse<Unit>>('/units', {
+          params: { status: 'active', limit: 100 },
+        })
+      ).data.data,
+  });
+
+  const selectedStockItem = stockData?.data.find((item) => item.productId === productId);
+  const allowedUnitIds = selectedStockItem?.allowedUnits?.map((unit) =>
+    typeof unit === 'object' ? unit._id : unit,
+  );
+  const availableUnits = units.filter((unit) =>
+    allowedUnitIds
+      ? allowedUnitIds.includes(unit._id)
+      : unit._id ===
+        (selectedStockItem?.unit && typeof selectedStockItem.unit === 'object'
+          ? selectedStockItem.unit._id
+          : ''),
+  );
+  const selectedUnit = availableUnits.find((unit) => unit._id === unitId)?.symbol ?? '';
+
   const submitMutation = useMutation({
     mutationFn: () => {
       const endpoint = modalMode === 'in' ? '/stock/in' : '/stock/out';
@@ -60,6 +86,7 @@ export function StockPage() {
             : 'stock_out';
       return api.post(endpoint, {
         productId,
+        unitId,
         quantity,
         reason,
         notes,
@@ -70,6 +97,7 @@ export function StockPage() {
       queryClient.invalidateQueries({ queryKey: ['stock'] });
       queryClient.invalidateQueries({ queryKey: ['stock-movements'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
       setModalMode(null);
       setErrorMsg('');
     },
@@ -79,7 +107,14 @@ export function StockPage() {
   const openModal = (mode: 'in' | 'out', defaultProductId?: string) => {
     setErrorMsg('');
     setModalMode(mode);
-    setProductId(defaultProductId || stockData?.data[0]?.productId || '');
+    const initialProductId = defaultProductId || stockData?.data[0]?.productId || '';
+    const initialProduct = stockData?.data.find((item) => item.productId === initialProductId);
+    setProductId(initialProductId);
+    setUnitId(
+      typeof initialProduct?.unit === 'object' && initialProduct.unit
+        ? initialProduct.unit._id
+        : '',
+    );
     setQuantity(1);
     setReason(mode === 'in' ? STOCK_IN_REASONS[0] : STOCK_OUT_REASONS[0]);
     setNotes('');
@@ -140,9 +175,15 @@ export function StockPage() {
                       <td className="font-medium">{item.name}</td>
                       <td>{item.category?.name}</td>
                       <td className="font-bold">
-                        {item.currentStock} {item.unit?.symbol}
+                        {(item.balances ?? []).map((balance) => {
+                          const symbol =
+                            balance.unit && typeof balance.unit === 'object'
+                              ? balance.unit.symbol
+                              : '';
+                          return `${balance.quantity} ${symbol}`;
+                        }).join(' / ')}
                       </td>
-                      <td>{item.minimumStock}</td>
+                      <td>{item.minimumStock} {item.unit?.symbol}</td>
                       <td>Tk {item.stockValue.toFixed(2)}</td>
                       <td>
                         <StatusBadge
@@ -186,12 +227,19 @@ export function StockPage() {
                     m.productId && typeof m.productId === 'object'
                       ? m.productId.name
                       : (m.productId ?? 'Unknown');
+                  const unit =
+                    m.unitId && typeof m.unitId === 'object'
+                      ? m.unitId.symbol
+                      : m.productId && typeof m.productId === 'object' &&
+                          m.productId.unitId && typeof m.productId.unitId === 'object'
+                        ? m.productId.unitId.symbol
+                        : '';
                   return (
                     <tr key={m._id}>
                       <td className="text-xs">{new Date(m.createdAt).toLocaleString()}</td>
                       <td>{productName}</td>
                       <td><StatusBadge status={m.movementType} /></td>
-                      <td className="font-semibold">{qty}</td>
+                      <td className="font-semibold">{qty} {unit}</td>
                       <td>{m.reason}</td>
                       <td>{m.createdBy?.fullName}</td>
                     </tr>
@@ -216,17 +264,51 @@ export function StockPage() {
                 <select
                   className="select select-bordered select-sm"
                   value={productId}
-                  onChange={(e) => setProductId(e.target.value)}
+                  onChange={(e) => {
+                    const selectedProduct = stockData?.data.find(
+                      (item) => item.productId === e.target.value,
+                    );
+                    setProductId(e.target.value);
+                    setUnitId(
+                      typeof selectedProduct?.unit === 'object' && selectedProduct.unit
+                        ? selectedProduct.unit._id
+                        : '',
+                    );
+                  }}
                 >
                   {stockData?.data.map((item) => (
                     <option key={item.productId} value={item.productId}>
-                      {item.sku} - {item.name} (Avail: {item.currentStock})
+                      {item.sku} - {item.name} (Avail: {(item.balances ?? []).map((balance) => {
+                        const symbol =
+                          balance.unit && typeof balance.unit === 'object'
+                            ? balance.unit.symbol
+                            : '';
+                        return `${balance.quantity} ${symbol}`;
+                      }).join(' / ')})
                     </option>
                   ))}
                 </select>
               </div>
               <div className="form-control">
-                <label className="label py-1"><span className="label-text text-xs">Quantity</span></label>
+                <label className="label py-1"><span className="label-text text-xs">Unit</span></label>
+                <select
+                  className="select select-bordered select-sm"
+                  value={unitId}
+                  onChange={(event) => setUnitId(event.target.value)}
+                >
+                  {availableUnits.map((unit) => (
+                    <option key={unit._id} value={unit._id}>
+                      {unit.name} ({unit.symbol})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-control">
+                <label className="label py-1">
+                  <span className="label-text text-xs">
+                    Quantity ({modalMode === 'in' ? 'add' : 'use'}) {selectedUnit}
+                  </span>
+                </label>
                 <input
                   type="number"
                   step="0.01"
@@ -261,7 +343,7 @@ export function StockPage() {
               <button className="btn btn-ghost btn-sm" onClick={() => setModalMode(null)}>Cancel</button>
               <button
                 onClick={() => submitMutation.mutate()}
-                disabled={!productId || quantity <= 0 || submitMutation.isPending}
+                disabled={!productId || !unitId || quantity <= 0 || submitMutation.isPending}
                 className="btn btn-primary btn-sm"
               >
                 Submit

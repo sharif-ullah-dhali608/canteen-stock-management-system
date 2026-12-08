@@ -4,8 +4,11 @@ import { fromDecimal, roundQuantity, toDecimal128 } from '../../utils/decimal';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination';
 import { recordAuditLog } from '../audit-logs/auditLog.service';
 import { ProductModel } from '../products/product.model';
+import { assertProductUnitAllowed } from '../products/productUnits.service';
 import { StockBalanceModel } from './stockBalance.model';
+import { decreaseUnitBalance, getUnitBalance, increaseUnitBalance } from './stockBalance.service';
 import { MovementType, StockMovementModel } from './stockMovement.model';
+import { UnitModel } from '../units/unit.model';
 
 export async function listStock(query: Record<string, unknown>) {
   const { page, limit, skip } = parsePagination(query);
@@ -20,6 +23,7 @@ export async function listStock(query: Record<string, unknown>) {
     ProductModel.find(productFilter)
       .populate('categoryId', 'name')
       .populate('unitId', 'name symbol')
+      .populate('additionalUnitIds', 'name symbol')
       .sort({ name: 1 })
       .skip(skip)
       .limit(limit)
@@ -28,27 +32,71 @@ export async function listStock(query: Record<string, unknown>) {
   ]);
 
   const productIds = products.map((p) => p._id);
-  const balances = await StockBalanceModel.find({ productId: { $in: productIds } }).lean();
-  const balanceMap = new Map<string, number>();
-  for (const b of balances) {
-    balanceMap.set(b.productId.toString(), fromDecimal(b.quantity));
-  }
+  const balances = await StockBalanceModel.find({ productId: { $in: productIds } })
+    .populate('additionalBalances.unitId', 'name symbol')
+    .lean();
+  const balanceMap = new Map(balances.map((balance) => [balance.productId.toString(), balance]));
 
   const items = products.map((p) => {
-    const currentStock = balanceMap.get(p._id.toString()) ?? 0;
+    const balance = balanceMap.get(p._id.toString());
+    const currentStock = balance ? fromDecimal(balance.quantity) : 0;
+    const configuredUnitIds = new Set(
+      (p.additionalUnitIds ?? []).map((unit) =>
+        String(unit && typeof unit === 'object' && '_id' in unit ? unit._id : unit),
+      ),
+    );
+    const additionalBalances = [
+      ...(p.additionalUnitIds ?? []).map((unit) => {
+        const unitId = String(unit && typeof unit === 'object' && '_id' in unit ? unit._id : unit);
+        const storedBalance = balance?.additionalBalances.find((entry) => {
+          const entryUnitId =
+            entry.unitId && typeof entry.unitId === 'object' && '_id' in entry.unitId
+              ? entry.unitId._id
+              : entry.unitId;
+          return String(entryUnitId) === unitId;
+        });
+        return { unit, quantity: storedBalance ? fromDecimal(storedBalance.quantity) : 0 };
+      }),
+      ...(balance?.additionalBalances ?? [])
+        .filter((entry) => {
+          const unitId =
+            entry.unitId && typeof entry.unitId === 'object' && '_id' in entry.unitId
+              ? entry.unitId._id
+              : entry.unitId;
+          return !configuredUnitIds.has(String(unitId));
+        })
+        .map((entry) => ({ unit: entry.unitId, quantity: fromDecimal(entry.quantity) })),
+    ];
+    const allowedUnits = [
+      p.unitId,
+      ...(p.additionalUnitIds ?? []),
+      ...additionalBalances.map((entry) => entry.unit),
+    ].filter((unit, index, all) => {
+      const getId = (value: unknown) =>
+        value && typeof value === 'object' && '_id' in value
+          ? String(value._id)
+          : String(value);
+      return all.findIndex((candidate) => getId(candidate) === getId(unit)) === index;
+    });
+    const hasStock = currentStock > 0 || additionalBalances.some((entry) => entry.quantity > 0);
     return {
       productId: p._id,
       sku: p.sku,
       name: p.name,
       category: p.categoryId,
       unit: p.unitId,
+      allowedUnits,
       purchasePrice: p.purchasePrice,
       minimumStock: p.minimumStock,
       reorderQuantity: p.reorderQuantity,
       currentStock,
+      balances: [
+        { unit: p.unitId, quantity: currentStock },
+        ...additionalBalances,
+      ],
       stockValue: Number((currentStock * p.purchasePrice).toFixed(2)),
       isLowStock: currentStock > 0 && currentStock <= p.minimumStock,
-      isOutOfStock: currentStock <= 0,
+      isOutOfStock: !hasStock,
       status: p.status,
     };
   });
@@ -60,20 +108,66 @@ export async function getStockByProduct(productId: string) {
   const product = await ProductModel.findById(productId)
     .populate('categoryId', 'name')
     .populate('unitId', 'name symbol')
+    .populate('additionalUnitIds', 'name symbol')
     .lean();
   if (!product) throw new AppError(404, 'Product not found', 'NOT_FOUND');
 
-  const balance = await StockBalanceModel.findOne({ productId }).lean();
+  const balance = await StockBalanceModel.findOne({ productId })
+    .populate('additionalBalances.unitId', 'name symbol')
+    .lean();
   const currentStock = balance ? fromDecimal(balance.quantity) : 0;
+  const configuredUnitIds = new Set(
+    (product.additionalUnitIds ?? []).map((unit) =>
+      String(unit && typeof unit === 'object' && '_id' in unit ? unit._id : unit),
+    ),
+  );
+  const additionalBalances = [
+    ...(product.additionalUnitIds ?? []).map((unit) => {
+      const unitId = String(unit && typeof unit === 'object' && '_id' in unit ? unit._id : unit);
+      const storedBalance = balance?.additionalBalances.find((entry) => {
+        const entryUnitId =
+          entry.unitId && typeof entry.unitId === 'object' && '_id' in entry.unitId
+            ? entry.unitId._id
+            : entry.unitId;
+        return String(entryUnitId) === unitId;
+      });
+      return { unit, quantity: storedBalance ? fromDecimal(storedBalance.quantity) : 0 };
+    }),
+    ...(balance?.additionalBalances ?? [])
+      .filter((entry) => {
+        const unitId =
+          entry.unitId && typeof entry.unitId === 'object' && '_id' in entry.unitId
+            ? entry.unitId._id
+            : entry.unitId;
+        return !configuredUnitIds.has(String(unitId));
+      })
+      .map((entry) => ({ unit: entry.unitId, quantity: fromDecimal(entry.quantity) })),
+  ];
+  const allowedUnits = [
+    product.unitId,
+    ...(product.additionalUnitIds ?? []),
+    ...additionalBalances.map((entry) => entry.unit),
+  ].filter((unit, index, all) => {
+    const getId = (value: unknown) =>
+      value && typeof value === 'object' && '_id' in value
+        ? String(value._id)
+        : String(value);
+    return all.findIndex((candidate) => getId(candidate) === getId(unit)) === index;
+  });
   return {
     productId: product._id,
     sku: product.sku,
     name: product.name,
     category: product.categoryId,
     unit: product.unitId,
+    allowedUnits,
     minimumStock: product.minimumStock,
     reorderQuantity: product.reorderQuantity,
     currentStock,
+    balances: [
+      { unit: product.unitId, quantity: currentStock },
+      ...additionalBalances,
+    ],
     updatedAt: balance?.updatedAt ?? product.updatedAt,
   };
 }
@@ -81,6 +175,7 @@ export async function getStockByProduct(productId: string) {
 export async function recordStockIn(
   input: {
     productId: string;
+    unitId?: string;
     quantity: number;
     reason: string;
     reference?: string;
@@ -97,6 +192,10 @@ export async function recordStockIn(
   if (!product || product.status === 'archived') {
     throw new AppError(404, 'Active product not found', 'PRODUCT_NOT_FOUND');
   }
+  const unitId = input.unitId ?? product.unitId.toString();
+  const unit = await UnitModel.findOne({ _id: unitId, status: 'active' }).lean();
+  if (!unit) throw new AppError(404, 'Active unit not found', 'UNIT_NOT_FOUND');
+  await assertProductUnitAllowed(product, unitId);
 
   return withTransaction(async (session) => {
     if (input.idempotencyKey) {
@@ -104,17 +203,22 @@ export async function recordStockIn(
         .session(session)
         .lean({ getters: true });
       if (dup) {
-        const current = await StockBalanceModel.findOne({ productId: input.productId })
-          .session(session)
-          .lean({ getters: true });
-        return { movement: dup, balance: current ? fromDecimal(current.quantity) : 0 };
+        const current = await getUnitBalance(
+          input.productId,
+          product.unitId,
+          unitId,
+          session,
+        );
+        return { movement: dup, balance: current };
       }
     }
 
-    const balance = await StockBalanceModel.findOneAndUpdate(
-      { productId: input.productId },
-      { $inc: { quantity: toDecimal128(qty) } },
-      { upsert: true, new: true, session },
+    await increaseUnitBalance(
+      input.productId,
+      product.unitId,
+      unitId,
+      qty,
+      session,
     );
 
     const movementType: MovementType =
@@ -124,6 +228,7 @@ export async function recordStockIn(
       [
         {
           productId: input.productId,
+          unitId,
           movementType,
           quantity: toDecimal128(qty),
           referenceType: input.reference ? 'manual_reference' : 'manual',
@@ -138,14 +243,19 @@ export async function recordStockIn(
       { session },
     );
 
-    const newQuantity = fromDecimal(balance.quantity);
+    const newQuantity = await getUnitBalance(
+      input.productId,
+      product.unitId,
+      unitId,
+      session,
+    );
 
     await recordAuditLog({
       userId: actorId,
       action: 'STOCK_IN',
       entityType: 'stockMovement',
       entityId: movement._id,
-      newData: { productId: input.productId, quantity: qty, newBalance: newQuantity },
+      newData: { productId: input.productId, unitId, quantity: qty, newBalance: newQuantity },
       requestReference,
       session,
     });
@@ -168,6 +278,7 @@ function resolveOutMovementType(reason: string, explicit?: MovementType): Moveme
 export async function recordStockOut(
   input: {
     productId: string;
+    unitId?: string;
     quantity: number;
     reason: string;
     movementType?: 'stock_out' | 'damaged_out' | 'expired_out';
@@ -186,6 +297,10 @@ export async function recordStockOut(
   if (!product || product.status === 'archived') {
     throw new AppError(404, 'Active product not found', 'PRODUCT_NOT_FOUND');
   }
+  const unitId = input.unitId ?? product.unitId.toString();
+  const unit = await UnitModel.findOne({ _id: unitId, status: 'active' }).lean();
+  if (!unit) throw new AppError(404, 'Active unit not found', 'UNIT_NOT_FOUND');
+  await assertProductUnitAllowed(product, unitId);
 
   return withTransaction(async (session) => {
     if (input.idempotencyKey) {
@@ -193,25 +308,23 @@ export async function recordStockOut(
         .session(session)
         .lean({ getters: true });
       if (dup) {
-        const current = await StockBalanceModel.findOne({ productId: input.productId })
-          .session(session)
-          .lean({ getters: true });
-        return { movement: dup, balance: current ? fromDecimal(current.quantity) : 0 };
+        const current = await getUnitBalance(
+          input.productId,
+          product.unitId,
+          unitId,
+          session,
+        );
+        return { movement: dup, balance: current };
       }
     }
 
-    const updatedBalance = await StockBalanceModel.findOneAndUpdate(
-      {
-        productId: input.productId,
-        quantity: { $gte: toDecimal128(qty) },
-      },
-      { $inc: { quantity: toDecimal128(-qty) } },
-      { new: true, session },
+    await decreaseUnitBalance(
+      input.productId,
+      product.unitId,
+      unitId,
+      qty,
+      session,
     );
-
-    if (!updatedBalance) {
-      throw new AppError(400, 'Insufficient stock', 'INSUFFICIENT_STOCK');
-    }
 
     const movementType = resolveOutMovementType(input.reason, input.movementType);
 
@@ -219,6 +332,7 @@ export async function recordStockOut(
       [
         {
           productId: input.productId,
+          unitId,
           movementType,
           quantity: toDecimal128(qty),
           referenceType: input.reference ? 'manual_reference' : 'manual',
@@ -234,14 +348,19 @@ export async function recordStockOut(
       { session },
     );
 
-    const newQuantity = fromDecimal(updatedBalance.quantity);
+    const newQuantity = await getUnitBalance(
+      input.productId,
+      product.unitId,
+      unitId,
+      session,
+    );
 
     await recordAuditLog({
       userId: actorId,
       action: movementType.toUpperCase(),
       entityType: 'stockMovement',
       entityId: movement._id,
-      newData: { productId: input.productId, quantity: qty, newBalance: newQuantity },
+      newData: { productId: input.productId, unitId, quantity: qty, newBalance: newQuantity },
       requestReference,
       session,
     });
@@ -273,7 +392,12 @@ export async function listMovements(query: Record<string, unknown>) {
 
   const [movements, total] = await Promise.all([
     StockMovementModel.find(filter)
-      .populate('productId', 'sku name')
+      .populate({
+        path: 'productId',
+        select: 'sku name unitId',
+        populate: { path: 'unitId', select: 'symbol' },
+      })
+      .populate('unitId', 'name symbol')
       .populate('createdBy', 'fullName email role')
       .sort({ createdAt: -1 })
       .skip(skip)
@@ -315,13 +439,29 @@ export async function listOutOfStockProducts() {
 
   const balances = await StockBalanceModel.find({
     productId: { $in: products.map((p) => p._id) },
-  }).lean();
-  const balanceMap = new Map(balances.map((b) => [b.productId.toString(), fromDecimal(b.quantity)]));
+  })
+    .populate('additionalBalances.unitId', 'name symbol')
+    .lean();
+  const balanceMap = new Map(balances.map((balance) => [balance.productId.toString(), balance]));
 
   return products
-    .map((p) => ({
-      ...p,
-      currentStock: balanceMap.get(p._id.toString()) ?? 0,
-    }))
-    .filter((p) => p.currentStock <= 0);
+    .map((product) => {
+      const balance = balanceMap.get(product._id.toString());
+      const currentStock = balance ? fromDecimal(balance.quantity) : 0;
+      const additionalBalances = (balance?.additionalBalances ?? []).map((entry) => ({
+        unit: entry.unitId,
+        quantity: fromDecimal(entry.quantity),
+      }));
+      return {
+        ...product,
+        currentStock,
+        balances: [
+          { unit: product.unitId, quantity: currentStock },
+          ...additionalBalances,
+        ],
+        isOutOfStock:
+          currentStock <= 0 && additionalBalances.every((entry) => entry.quantity <= 0),
+      };
+    })
+    .filter((product) => product.isOutOfStock);
 }

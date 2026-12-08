@@ -4,6 +4,7 @@ import { USER_ROLES, UserRole } from '../../types/api.types';
 export interface IUser extends Document {
   fullName: string;
   email: string;
+  profileImage: string;
   passwordHash: string;
   role: UserRole;
   status: 'active' | 'inactive';
@@ -17,6 +18,7 @@ const userSchema = new Schema<IUser>(
   {
     fullName: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    profileImage: { type: String, default: '' },
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, enum: USER_ROLES, default: 'cashier', required: true },
     status: { type: String, enum: ['active', 'inactive'], default: 'active', required: true },
