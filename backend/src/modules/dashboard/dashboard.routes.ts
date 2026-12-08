@@ -4,6 +4,8 @@ import { sendSuccess } from '../../utils/apiResponse';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { fromDecimal, roundCurrency, roundQuantity } from '../../utils/decimal';
 import { StockAdjustmentModel } from '../adjustments/stockAdjustment.model';
+import { DailyBalanceModel } from '../daily-balances/dailyBalance.model';
+import { ExpenseModel } from '../expenses/expense.model';
 import { ProductModel } from '../products/product.model';
 import { PurchaseModel } from '../purchases/purchase.model';
 import { StockCountModel } from '../stock-counts/stockCount.model';
@@ -14,20 +16,48 @@ import { StockMovementModel } from '../stock/stockMovement.model';
 const router = Router();
 router.use(authenticate);
 
+function formatLocalDateKey(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 router.get(
   '/summary',
   asyncHandler(async (_req: Request, res: Response) => {
-    const startOfToday = new Date();
+    const now = new Date();
+    const todayKey = formatLocalDateKey(now);
+
+    const startOfToday = new Date(now);
     startOfToday.setHours(0, 0, 0, 0);
 
-    const [products, balances, todayMovements, pendingAdjustments, pendingCounts] =
-      await Promise.all([
-        ProductModel.find({ status: 'active' }).lean(),
-        StockBalanceModel.find().lean(),
-        StockMovementModel.find({ createdAt: { $gte: startOfToday } }).lean({ getters: true }),
-        StockAdjustmentModel.countDocuments({ status: 'pending' }),
-        StockCountModel.countDocuments({ status: 'submitted' }),
-      ]);
+    const endOfToday = new Date(now);
+    endOfToday.setHours(23, 59, 59, 999);
+
+    const [
+      products,
+      balances,
+      todayMovements,
+      pendingAdjustments,
+      pendingCounts,
+      exactTodayBalance,
+      latestBalance,
+      todayExpenses,
+    ] = await Promise.all([
+      ProductModel.find({ status: 'active' }).lean(),
+      StockBalanceModel.find().lean(),
+      StockMovementModel.find({ createdAt: { $gte: startOfToday } }).lean({ getters: true }),
+      StockAdjustmentModel.countDocuments({ status: 'pending' }),
+      StockCountModel.countDocuments({ status: 'submitted' }),
+      DailyBalanceModel.findOne({ date: todayKey }).lean(),
+      DailyBalanceModel.findOne().sort({ date: -1, createdAt: -1 }).lean(),
+      ExpenseModel.find({
+        createdAt: { $gte: startOfToday, $lte: endOfToday },
+      }).lean(),
+    ]);
+
+    const activeDailyBalance = exactTodayBalance ?? latestBalance;
 
     const balanceMap = new Map(
       balances.map((balance) => [
@@ -72,6 +102,20 @@ router.get(
       }
     }
 
+    const openingBalance = Number(activeDailyBalance?.openingBalance ?? 0);
+    const totalSell = Number(activeDailyBalance?.totalSell ?? 0);
+    const cashTaken = Number(activeDailyBalance?.cashTaken ?? 0);
+    const remainingCash = Number(activeDailyBalance?.remainingCash ?? 0);
+    const totalExpense = todayExpenses.reduce(
+      (sum, item) => sum + Number(item.amount ?? 0),
+      0,
+    );
+
+    const closingBalance =
+      activeDailyBalance?.closingBalance !== undefined && activeDailyBalance?.closingBalance !== null
+        ? Number(activeDailyBalance.closingBalance)
+        : openingBalance + totalSell - totalExpense;
+
     sendSuccess(
       res,
       {
@@ -84,6 +128,18 @@ router.get(
         todayStockOut: roundQuantity(todayStockOut),
         pendingAdjustmentRequests: pendingAdjustments,
         pendingStockCounts: pendingCounts,
+        openingBalance: roundCurrency(openingBalance),
+        totalSell: roundCurrency(totalSell),
+        totalExpense: roundCurrency(totalExpense),
+        cashTaken: roundCurrency(cashTaken),
+        closingBalance: roundCurrency(closingBalance),
+        remainingCash: roundCurrency(remainingCash),
+        balanceDate: activeDailyBalance?.date ?? null,
+        isTodayBalance: Boolean(exactTodayBalance),
+        dailyStatus: activeDailyBalance?.status ?? null,
+        openedAt: activeDailyBalance?.createdAt ?? null,
+        closedAt:
+          activeDailyBalance?.status === 'closed' ? activeDailyBalance.updatedAt : null,
       },
       'Dashboard summary fetched successfully',
     );
