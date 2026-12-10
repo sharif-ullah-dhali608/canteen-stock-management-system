@@ -17,11 +17,13 @@ import {
   RotateCcw,
   ShoppingCart,
   SlidersHorizontal,
+  TrendingUp,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 
 const REPORT_TYPES = [
+  { key: 'income-summary', label: 'Income & Net Income', icon: TrendingUp },
   { key: 'current-stock', label: 'Current Stock', icon: Package },
   { key: 'inventory-valuation', label: 'Inventory Valuation', icon: Coins },
   { key: 'stock-in', label: 'Stock-In History', icon: ArrowDownLeft },
@@ -38,6 +40,10 @@ function formatColumnHeader(key: string) {
   if (key === 'categoryId') return 'Category';
   if (key === 'supplierId') return 'Supplier';
   if (key === 'userId' || key === 'createdBy') return 'User';
+  if (key === 'stockOutCost') return 'Stock-Out Cost (COGS)';
+  if (key === 'otherExpenses') return 'Other Expenses';
+  if (key === 'netIncome') return 'Net Income';
+  if (key === 'stockValue') return 'Stock Value';
   return key
     .replace(/([A-Z])/g, ' $1')
     .replace(/[_-]/g, ' ')
@@ -46,7 +52,7 @@ function formatColumnHeader(key: string) {
 }
 
 export function ReportsPage() {
-  const [reportType, setReportType] = useState('current-stock');
+  const [reportType, setReportType] = useState('income-summary');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [isExporting, setIsExporting] = useState(false);
@@ -88,20 +94,25 @@ export function ReportsPage() {
 
   const rows: Record<string, unknown>[] = Array.isArray(data)
     ? data
-    : Array.isArray(data?.items)
-      ? data.items
-      : [];
+    : Array.isArray(data?.rows)
+      ? data.rows
+      : Array.isArray(data?.items)
+        ? data.items
+        : [];
 
   const columns = useMemo(() => {
     if (rows.length === 0) return [];
+    const hiddenKeys = new Set(['_id', 'productId', '__v', 'label']);
     return Object.keys(rows[0])
-      .filter((k) => k !== '_id' && k !== 'productId' && k !== '__v')
+      .filter((k) => !hiddenKeys.has(k))
       .slice(0, 8);
   }, [rows]);
 
   const activeReportInfo =
     REPORT_TYPES.find((r) => r.key === reportType) ?? REPORT_TYPES[0];
   const ActiveIcon = activeReportInfo.icon;
+  const incomeSummary =
+    reportType === 'income-summary' && data && !Array.isArray(data) ? data.summary : null;
 
   return (
     <div className="space-y-6">
@@ -109,11 +120,11 @@ export function ReportsPage() {
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-teal-600">
-            Analytics & Exports
+            Analytics &amp; Exports
           </p>
           <h1 className="mt-1 text-2xl font-bold text-slate-900">Inventory Reports</h1>
           <p className="mt-0.5 text-sm text-slate-500">
-            Analyze stock levels, movements, purchases, and total inventory valuation.
+            Analyze stock levels, movements, purchases, net income, and inventory valuation.
           </p>
         </div>
 
@@ -157,11 +168,13 @@ export function ReportsPage() {
                   type="button"
                   onClick={() => setReportType(r.key)}
                   className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all ${isSelected
-                    ? 'border-teal-600 bg-teal-600 text-white shadow-sm shadow-teal-900/15'
-                    : 'border-slate-200 bg-slate-50/70 text-slate-600 hover:border-teal-200 hover:bg-teal-50/50 hover:text-teal-700'
+                      ? 'border-teal-600 bg-teal-600 text-white shadow-sm shadow-teal-900/15'
+                      : 'border-slate-200 bg-slate-50/70 text-slate-600 hover:border-teal-200 hover:bg-teal-50/50 hover:text-teal-700'
                     }`}
                 >
-                  <Icon className={`h-3.5 w-3.5 ${isSelected ? 'text-white' : 'text-slate-400'}`} />
+                  <Icon
+                    className={`h-3.5 w-3.5 ${isSelected ? 'text-white' : 'text-slate-400'}`}
+                  />
                   {r.label}
                 </button>
               );
@@ -212,6 +225,72 @@ export function ReportsPage() {
           )}
         </div>
       </div>
+
+      {/* Income, Net Income & Stock Value Summary Cards */}
+      {incomeSummary && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="flex items-center gap-4 rounded-2xl border border-teal-200/80 bg-white p-5 shadow-sm">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-50 text-teal-600">
+              <TrendingUp className="h-6 w-6" />
+            </div>
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wide text-slate-400">
+                Total Income
+              </p>
+              <p className="mt-0.5 text-2xl font-extrabold text-teal-700">
+                Tk {Number(incomeSummary.totalIncome ?? 0).toLocaleString()}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-4 rounded-2xl border border-amber-200/80 bg-white p-5 shadow-sm">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-50 text-amber-600">
+              <ArrowUpRight className="h-6 w-6" />
+            </div>
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wide text-slate-400">
+                Stock-Out Cost (COGS)
+              </p>
+              <p className="mt-0.5 text-2xl font-extrabold text-amber-700">
+                Tk {Number(incomeSummary.totalStockOutCost ?? 0).toLocaleString()}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-4 rounded-2xl border border-emerald-200/80 bg-white p-5 shadow-sm">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
+              <Coins className="h-6 w-6" />
+            </div>
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wide text-slate-400">
+                Total Net Income
+              </p>
+              <p
+                className={`mt-0.5 text-2xl font-extrabold ${Number(incomeSummary.totalNetIncome ?? 0) >= 0
+                    ? 'text-emerald-600'
+                    : 'text-rose-600'
+                  }`}
+              >
+                Tk {Number(incomeSummary.totalNetIncome ?? 0).toLocaleString()}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-700">
+              <Package className="h-6 w-6" />
+            </div>
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wide text-slate-400">
+                Ending Stock Value
+              </p>
+              <p className="mt-0.5 text-2xl font-extrabold text-slate-900">
+                Tk {Number(incomeSummary.endingStockValue ?? 0).toLocaleString()}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Inventory Valuation Summary Cards */}
       {reportType === 'inventory-valuation' && data && !Array.isArray(data) && (
@@ -350,8 +429,12 @@ export function ReportsPage() {
                         <td
                           key={col}
                           className={`py-3 ${colIdx === 0
-                            ? 'font-semibold text-slate-800'
-                            : 'text-slate-600'
+                              ? 'font-semibold text-slate-800'
+                              : col === 'netIncome'
+                                ? Number(val ?? 0) >= 0
+                                  ? 'font-bold text-emerald-700'
+                                  : 'font-bold text-rose-600'
+                                : 'text-slate-600'
                             }`}
                         >
                           {display}

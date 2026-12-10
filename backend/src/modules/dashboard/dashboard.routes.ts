@@ -23,6 +23,27 @@ function formatLocalDateKey(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+function parseDateKeyToLocalDate(dateKey: string): Date {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0);
+}
+
+const IN_MOVEMENT_TYPES = new Set([
+  'opening_stock',
+  'purchase_in',
+  'stock_in',
+  'adjustment_in',
+]);
+
+const OUT_MOVEMENT_TYPES = new Set([
+  'stock_out',
+  'damaged_out',
+  'expired_out',
+  'adjustment_out',
+]);
+
+const COGS_MOVEMENT_TYPES = new Set(['stock_out', 'damaged_out', 'expired_out']);
+
 router.get(
   '/summary',
   asyncHandler(async (_req: Request, res: Response) => {
@@ -101,7 +122,7 @@ router.get(
     let todayStockOut = 0;
     for (const m of todayMovements) {
       const qty = fromDecimal(m.quantity);
-      if (['opening_stock', 'purchase_in', 'stock_in', 'adjustment_in'].includes(m.movementType)) {
+      if (IN_MOVEMENT_TYPES.has(m.movementType)) {
         todayStockIn += qty;
       } else {
         todayStockOut += qty;
@@ -149,6 +170,170 @@ router.get(
       },
       'Dashboard summary fetched successfully',
     );
+  }),
+);
+
+router.get(
+  '/daily-income',
+  asyncHandler(async (req: Request, res: Response) => {
+    const rawDays = Number(req.query.days ?? 7);
+    const days = rawDays === 14 || rawDays === 30 ? rawDays : 7;
+
+    const now = new Date();
+    const startDate = new Date(now);
+    startDate.setDate(now.getDate() - (days - 1));
+    startDate.setHours(0, 0, 0, 0);
+
+    const dateKeys: string[] = [];
+    for (let i = 0; i < days; i++) {
+      const cursor = new Date(startDate);
+      cursor.setDate(startDate.getDate() + i);
+      dateKeys.push(formatLocalDateKey(cursor));
+    }
+
+    const startKey = dateKeys[0];
+    const endKey = dateKeys[dateKeys.length - 1];
+
+    const [products, currentBalances, dailyBalances, expenses, movementsAfterStart] =
+      await Promise.all([
+        ProductModel.find({ status: { $ne: 'archived' } }).lean(),
+        StockBalanceModel.find().lean(),
+        DailyBalanceModel.find({ date: { $gte: startKey, $lte: endKey } }).lean(),
+        ExpenseModel.find({ createdAt: { $gte: startDate } }).lean(),
+        StockMovementModel.find({ createdAt: { $gte: startDate } }).lean({ getters: true }),
+      ]);
+
+    const productMap = new Map(products.map((p) => [p._id.toString(), p]));
+
+    const sellByDate = new Map<string, number>();
+    for (const db of dailyBalances) {
+      const currentSell = sellByDate.get(db.date) ?? 0;
+      sellByDate.set(db.date, currentSell + Number(db.totalSell ?? 0));
+    }
+
+    const otherExpenseByDate = new Map<string, number>();
+    for (const exp of expenses) {
+      const key = formatLocalDateKey(new Date(exp.createdAt));
+      const expRecord = exp as { referenceType?: string; source?: string };
+      const isAutoStockPurchase =
+        expRecord.referenceType === 'auto_stock_purchase' ||
+        expRecord.source === 'auto_stock_purchase';
+      if (isAutoStockPurchase) continue;
+      otherExpenseByDate.set(key, (otherExpenseByDate.get(key) ?? 0) + Number(exp.amount ?? 0));
+    }
+
+    const stockOutCostByDate = new Map<string, number>();
+    // Track net movement delta per product+unit from startDate onward so we can replay backwards to end-of-day stock
+    const deltaByProductUnit = new Map<string, number>();
+
+    for (const m of movementsAfterStart) {
+      const prodId = String(m.productId);
+      const unitId = String(m.unitId);
+      const key = `${prodId}::${unitId}`;
+      const qty = fromDecimal(m.quantity);
+      const prod = productMap.get(prodId);
+      const price = Number(prod?.purchasePrice ?? 0);
+      const dayKey = formatLocalDateKey(new Date(m.createdAt));
+
+      if (COGS_MOVEMENT_TYPES.has(m.movementType)) {
+        stockOutCostByDate.set(dayKey, (stockOutCostByDate.get(dayKey) ?? 0) + qty * price);
+      }
+
+      if (IN_MOVEMENT_TYPES.has(m.movementType)) {
+        deltaByProductUnit.set(key, (deltaByProductUnit.get(key) ?? 0) + qty);
+      } else if (OUT_MOVEMENT_TYPES.has(m.movementType)) {
+        deltaByProductUnit.set(key, (deltaByProductUnit.get(key) ?? 0) - qty);
+      }
+    }
+
+    // Current stock map per `${productId}::${unitId}`
+    const currentQtyByProductUnit = new Map<string, number>();
+    for (const bal of currentBalances) {
+      const prodId = String(bal.productId);
+      const prod = productMap.get(prodId);
+      if (!prod) continue;
+      const primaryUnitId = String(prod.unitId);
+      currentQtyByProductUnit.set(`${prodId}::${primaryUnitId}`, fromDecimal(bal.quantity));
+
+      for (const addBal of bal.additionalBalances ?? []) {
+        const addUnitId = String(
+          addBal.unitId && typeof addBal.unitId === 'object' && '_id' in addBal.unitId
+            ? addBal.unitId._id
+            : addBal.unitId,
+        );
+        currentQtyByProductUnit.set(`${prodId}::${addUnitId}`, fromDecimal(addBal.quantity));
+      }
+    }
+
+    // Stock at the exact start of `startDate` (before movementsAfterStart)
+    const openingQtyByProductUnit = new Map<string, number>();
+    const allProductUnitKeys = new Set<string>([
+      ...currentQtyByProductUnit.keys(),
+      ...deltaByProductUnit.keys(),
+    ]);
+    for (const k of allProductUnitKeys) {
+      const curr = currentQtyByProductUnit.get(k) ?? 0;
+      const delta = deltaByProductUnit.get(k) ?? 0;
+      openingQtyByProductUnit.set(k, Math.max(0, curr - delta));
+    }
+
+    // Group movements per dayKey -> `${productId}::${unitId}` delta
+    const dayNetDelta = new Map<string, Map<string, number>>();
+    for (const m of movementsAfterStart) {
+      const dayKey = formatLocalDateKey(new Date(m.createdAt));
+      if (!dayNetDelta.has(dayKey)) dayNetDelta.set(dayKey, new Map());
+      const dayMap = dayNetDelta.get(dayKey)!;
+      const key = `${String(m.productId)}::${String(m.unitId)}`;
+      const qty = fromDecimal(m.quantity);
+      if (IN_MOVEMENT_TYPES.has(m.movementType)) {
+        dayMap.set(key, (dayMap.get(key) ?? 0) + qty);
+      } else if (OUT_MOVEMENT_TYPES.has(m.movementType)) {
+        dayMap.set(key, (dayMap.get(key) ?? 0) - qty);
+      }
+    }
+
+    const runningQtyByProductUnit = new Map<string, number>(openingQtyByProductUnit);
+
+    const series = dateKeys.map((dateKey) => {
+      const dayDeltaMap = dayNetDelta.get(dateKey);
+      if (dayDeltaMap) {
+        for (const [k, dQty] of dayDeltaMap.entries()) {
+          const nextQty = Math.max(0, (runningQtyByProductUnit.get(k) ?? 0) + dQty);
+          runningQtyByProductUnit.set(k, nextQty);
+        }
+      }
+
+      let stockValue = 0;
+      for (const [k, qty] of runningQtyByProductUnit.entries()) {
+        if (qty <= 0) continue;
+        const [prodId, unitId] = k.split('::');
+        const prod = productMap.get(prodId);
+        if (!prod) continue;
+        const isPrimary = String(prod.unitId) === unitId;
+        const unitPrice = isPrimary ? Number(prod.purchasePrice ?? 0) : 0;
+        stockValue += qty * unitPrice;
+      }
+
+      const income = roundCurrency(sellByDate.get(dateKey) ?? 0);
+      const stockOutCost = roundCurrency(stockOutCostByDate.get(dateKey) ?? 0);
+      const otherExpenses = roundCurrency(otherExpenseByDate.get(dateKey) ?? 0);
+      const netIncome = roundCurrency(income - stockOutCost - otherExpenses);
+
+      return {
+        date: dateKey,
+        label: parseDateKeyToLocalDate(dateKey).toLocaleDateString('en-GB', {
+          day: '2-digit',
+          month: 'short',
+        }),
+        income,
+        netIncome,
+        stockOutCost,
+        otherExpenses,
+        stockValue: roundCurrency(stockValue),
+      };
+    });
+
+    sendSuccess(res, series, 'Daily income, net income, and stock value fetched');
   }),
 );
 

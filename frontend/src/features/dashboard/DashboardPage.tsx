@@ -39,6 +39,10 @@ interface DailyIncomePoint {
   date: string; // YYYY-MM-DD
   label: string; // e.g. 11 Dec
   income: number;
+  netIncome: number;
+  stockOutCost?: number;
+  otherExpenses?: number;
+  stockValue: number;
 }
 
 function formatLocalDateKey(date: Date): string {
@@ -56,6 +60,7 @@ export function DashboardPage() {
   const [now, setNow] = useState<Date>(() => new Date());
   const [rangeDays, setRangeDays] = useState<7 | 14 | 30>(7);
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [hoveredStockIndex, setHoveredStockIndex] = useState<number | null>(null);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -99,12 +104,13 @@ export function DashboardPage() {
   const chartData = useMemo<DailyIncomePoint[]>(() => {
     const todayKey = formatLocalDateKey(new Date());
     const todaySell = Number(summary?.totalSell ?? 0);
+    const currentInvVal = Number(summary?.totalInventoryValue ?? 0);
 
-    const apiMap = new Map<string, number>();
+    const apiMap = new Map<string, DailyIncomePoint>();
     if (Array.isArray(dailyIncomeApi)) {
       for (const item of dailyIncomeApi) {
         if (item?.date) {
-          apiMap.set(item.date, Number(item.income ?? 0));
+          apiMap.set(item.date, item);
         }
       }
     }
@@ -115,23 +121,43 @@ export function DashboardPage() {
       d.setHours(0, 0, 0, 0);
       d.setDate(d.getDate() - i);
       const key = formatLocalDateKey(d);
+      const matched = apiMap.get(key);
 
-      let income = apiMap.get(key) ?? 0;
-      if (!apiMap.has(key) && key === todayKey) {
+      let income = matched ? Number(matched.income ?? 0) : 0;
+      if (!matched && key === todayKey) {
         income = todaySell;
       }
+
+      const netIncome = matched ? Number(matched.netIncome ?? income) : income;
+      const stockValue = matched
+        ? Number(matched.stockValue ?? 0)
+        : key === todayKey
+          ? currentInvVal
+          : 0;
 
       points.push({
         date: key,
         label: formatShortLabel(d),
-        income: Math.max(0, Number(income.toFixed(2))),
+        income: Number(Math.max(0, income).toFixed(2)),
+        netIncome: Number(netIncome.toFixed(2)),
+        stockOutCost: matched ? Number(matched.stockOutCost ?? 0) : 0,
+        otherExpenses: matched ? Number(matched.otherExpenses ?? 0) : 0,
+        stockValue: Number(Math.max(0, stockValue).toFixed(2)),
       });
     }
     return points;
-  }, [dailyIncomeApi, rangeDays, summary?.totalSell]);
+  }, [dailyIncomeApi, rangeDays, summary?.totalSell, summary?.totalInventoryValue]);
 
-  const maxIncome = useMemo(() => {
-    const highest = Math.max(...chartData.map((p) => p.income), 0);
+  const maxIncomeOrNet = useMemo(() => {
+    const highest = Math.max(
+      ...chartData.flatMap((p) => [p.income, Math.abs(p.netIncome)]),
+      0,
+    );
+    return highest > 0 ? highest * 1.15 : 1000;
+  }, [chartData]);
+
+  const maxStockValue = useMemo(() => {
+    const highest = Math.max(...chartData.map((p) => p.stockValue), 0);
     return highest > 0 ? highest * 1.15 : 1000;
   }, [chartData]);
 
@@ -140,9 +166,24 @@ export function DashboardPage() {
     [chartData],
   );
 
+  const totalPeriodNetIncome = useMemo(
+    () => chartData.reduce((acc, item) => acc + item.netIncome, 0),
+    [chartData],
+  );
+
   const avgDailyIncome = useMemo(
     () => (chartData.length > 0 ? totalPeriodIncome / chartData.length : 0),
     [chartData.length, totalPeriodIncome],
+  );
+
+  const avgDailyNetIncome = useMemo(
+    () => (chartData.length > 0 ? totalPeriodNetIncome / chartData.length : 0),
+    [chartData.length, totalPeriodNetIncome],
+  );
+
+  const latestStockValue = useMemo(
+    () => (chartData.length > 0 ? chartData[chartData.length - 1].stockValue : 0),
+    [chartData],
   );
 
   if (isLoading) {
@@ -236,6 +277,7 @@ export function DashboardPage() {
   };
 
   const activePoint = hoveredIndex !== null ? chartData[hoveredIndex] : null;
+  const activeStockPoint = hoveredStockIndex !== null ? chartData[hoveredStockIndex] : null;
 
   return (
     <div className="space-y-6">
@@ -422,53 +464,63 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* Day-wise Income Graph Card */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200/90 border-l-4 border-l-teal-500 bg-white shadow-sm">
-        <div className="flex flex-col justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 text-teal-600">
-              <BarChart3 className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-slate-800 sm:text-base">
-                  Day-wise Income Trend
-                </h2>
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                  <TrendingUp className="h-3 w-3" />
-                  Daily Sales
-                </span>
+      {/* Day-wise Trends (2 Columns) */}
+      <div className="grid grid-cols-1 items-stretch gap-6 xl:grid-cols-2">
+        {/* Column 1: Day-wise Income & Net Income Trend */}
+        <div className="flex flex-col rounded-2xl border border-slate-200/90 border-l-4 border-l-teal-500 bg-white shadow-sm">
+          <div className="flex flex-col justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-600">
+                <BarChart3 className="h-5 w-5" />
               </div>
-              <p className="text-xs text-slate-500">
-                {activePoint ? (
-                  <>
-                    <span className="font-semibold text-slate-700">{activePoint.date}</span> · Income:{' '}
-                    <span className="font-bold text-teal-700">
-                      Tk {activePoint.income.toLocaleString()}
-                    </span>
-                  </>
-                ) : (
-                  `Hover any day bar to inspect exact daily income (Last ${rangeDays} days)`
-                )}
-              </p>
+              <div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <h2 className="text-sm font-bold text-slate-800">
+                    Day-wise Income &amp; Net Income
+                  </h2>
+                  <span className="rounded-full bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700">
+                    Income
+                  </span>
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                    Net
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500">
+                  {activePoint ? (
+                    <>
+                      <span className="font-semibold text-slate-700">{activePoint.date}</span> ·
+                      Inc:{' '}
+                      <span className="font-bold text-teal-700">
+                        Tk {activePoint.income.toLocaleString()}
+                      </span>{' '}
+                      · Net:{' '}
+                      <span
+                        className={`font-bold ${activePoint.netIncome >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                      >
+                        Tk {activePoint.netIncome.toLocaleString()}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      Inc:{' '}
+                      <span className="font-semibold text-teal-700">
+                        Tk {totalPeriodIncome.toLocaleString()}
+                      </span>{' '}
+                      | Net:{' '}
+                      <span
+                        className={`font-semibold ${totalPeriodNetIncome >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                      >
+                        Tk {totalPeriodNetIncome.toLocaleString()}
+                      </span>
+                    </>
+                  )}
+                </p>
+              </div>
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="hidden rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-1.5 text-right md:block">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                {rangeDays}-Day Total / Avg
-              </p>
-              <p className="text-xs font-extrabold text-slate-800">
-                <span className="text-teal-700">Tk {totalPeriodIncome.toLocaleString()}</span>
-                <span className="mx-1.5 text-slate-300">|</span>
-                <span className="text-slate-600">
-                  Avg Tk {Math.round(avgDailyIncome).toLocaleString()}/d
-                </span>
-              </p>
-            </div>
-
-            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+            <div className="inline-flex shrink-0 rounded-xl border border-slate-200 bg-slate-50 p-1">
               {([7, 14, 30] as const).map((days) => {
                 const active = rangeDays === days;
                 return (
@@ -476,7 +528,7 @@ export function DashboardPage() {
                     key={days}
                     type="button"
                     onClick={() => setRangeDays(days)}
-                    className={`rounded-lg px-3 py-1 text-xs font-bold transition ${active
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${active
                         ? 'bg-teal-600 text-white shadow-xs'
                         : 'text-slate-600 hover:bg-white hover:text-slate-900'
                       }`}
@@ -487,79 +539,221 @@ export function DashboardPage() {
               })}
             </div>
           </div>
+
+          <div className="flex-1 px-5 py-5">
+            <div className="relative flex h-52 items-end gap-1.5 pt-6 sm:gap-2">
+              <div className="pointer-events-none absolute inset-x-0 top-6 bottom-7 flex flex-col justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-14 shrink-0 text-right font-mono text-[10px] text-slate-400">
+                    Tk {Math.round(maxIncomeOrNet).toLocaleString()}
+                  </span>
+                  <div className="h-px flex-1 border-t border-dashed border-slate-200/80" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-14 shrink-0 text-right font-mono text-[10px] text-slate-400">
+                    Tk {Math.round(maxIncomeOrNet / 2).toLocaleString()}
+                  </span>
+                  <div className="h-px flex-1 border-t border-dashed border-slate-200/80" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-14 shrink-0 text-right font-mono text-[10px] text-slate-400">
+                    Tk 0
+                  </span>
+                  <div className="h-px flex-1 border-t border-slate-200" />
+                </div>
+              </div>
+
+              <div className="relative z-10 ml-16 flex h-full flex-1 items-end justify-between gap-1">
+                {chartData.map((point, idx) => {
+                  const incPct =
+                    maxIncomeOrNet > 0
+                      ? Math.min(100, Math.max(2, (point.income / maxIncomeOrNet) * 100))
+                      : 2;
+                  const netPositive = Math.max(0, point.netIncome);
+                  const netPct =
+                    maxIncomeOrNet > 0
+                      ? Math.min(100, Math.max(2, (netPositive / maxIncomeOrNet) * 100))
+                      : 2;
+                  const isHovered = hoveredIndex === idx;
+                  const isNearRight = idx >= chartData.length - 2;
+                  const isNearLeft = idx <= 1;
+                  const showLabel =
+                    rangeDays <= 7 ||
+                    idx % Math.ceil(rangeDays / 7) === 0 ||
+                    idx === chartData.length - 1;
+
+                  return (
+                    <div
+                      key={point.date}
+                      onMouseEnter={() => setHoveredIndex(idx)}
+                      onMouseLeave={() => setHoveredIndex(null)}
+                      className="group relative flex h-full flex-1 flex-col items-center justify-end"
+                    >
+                      {isHovered && (
+                        <div
+                          className={`pointer-events-none absolute -top-10 z-30 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-bold text-white shadow-md ${isNearRight
+                              ? 'right-0'
+                              : isNearLeft
+                                ? 'left-0'
+                                : 'left-1/2 -translate-x-1/2'
+                            }`}
+                        >
+                          {point.label} · Inc: Tk {point.income.toLocaleString()} · Net: Tk{' '}
+                          {point.netIncome.toLocaleString()}
+                        </div>
+                      )}
+
+                      <div className="flex w-full flex-1 items-end justify-center gap-0.5 pb-7">
+                        <div
+                          style={{ height: `${point.income > 0 ? incPct : 2}%` }}
+                          className={`w-1/2 max-w-[14px] rounded-t-md transition-all duration-200 ${point.income > 0
+                              ? isHovered
+                                ? 'bg-teal-700'
+                                : 'bg-teal-400/90'
+                              : 'bg-slate-100'
+                            }`}
+                        />
+                        <div
+                          style={{ height: `${netPositive > 0 ? netPct : 2}%` }}
+                          className={`w-1/2 max-w-[14px] rounded-t-md transition-all duration-200 ${point.netIncome > 0
+                              ? isHovered
+                                ? 'bg-emerald-700'
+                                : 'bg-emerald-500'
+                              : point.netIncome < 0
+                                ? 'bg-rose-400'
+                                : 'bg-slate-100'
+                            }`}
+                        />
+                      </div>
+
+                      <span
+                        className={`absolute bottom-0 text-[10px] font-semibold transition ${isHovered ? 'text-teal-700' : 'text-slate-400'
+                          } ${showLabel ? 'opacity-100' : 'opacity-0'}`}
+                      >
+                        {showLabel ? point.label : ''}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div className="px-5 py-5">
-          {/* Horizontal grid lines + Bar columns */}
-          <div className="relative flex h-56 items-end gap-1.5 pt-6 sm:gap-2.5">
-            {/* Subtle horizontal guidelines */}
-            <div className="pointer-events-none absolute inset-x-0 top-6 bottom-7 flex flex-col justify-between">
-              <div className="flex items-center gap-2">
-                <span className="w-14 shrink-0 text-right font-mono text-[10px] text-slate-400">
-                  Tk {Math.round(maxIncome).toLocaleString()}
-                </span>
-                <div className="h-px flex-1 border-t border-dashed border-slate-200/80" />
+        {/* Column 2: Day-wise Stock Value */}
+        <div className="flex flex-col rounded-2xl border border-slate-200/90 border-l-4 border-l-emerald-500 bg-white shadow-sm">
+          <div className="flex flex-col justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+                <Coins className="h-5 w-5" />
               </div>
-              <div className="flex items-center gap-2">
-                <span className="w-14 shrink-0 text-right font-mono text-[10px] text-slate-400">
-                  Tk {Math.round(maxIncome / 2).toLocaleString()}
-                </span>
-                <div className="h-px flex-1 border-t border-dashed border-slate-200/80" />
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-14 shrink-0 text-right font-mono text-[10px] text-slate-400">
-                  Tk 0
-                </span>
-                <div className="h-px flex-1 border-t border-slate-200" />
+              <div>
+                <h2 className="text-sm font-bold text-slate-800">Day-wise Stock Value</h2>
+                <p className="text-xs text-slate-500">
+                  {activeStockPoint ? (
+                    <>
+                      <span className="font-semibold text-slate-700">{activeStockPoint.date}</span>{' '}
+                      · Stock Value:{' '}
+                      <span className="font-bold text-emerald-700">
+                        Tk {activeStockPoint.stockValue.toLocaleString()}
+                      </span>
+                    </>
+                  ) : (
+                    `End-of-day inventory valuation (${rangeDays} days)`
+                  )}
+                </p>
               </div>
             </div>
 
-            {/* Bars container aligned with grid */}
-            <div className="relative z-10 ml-16 flex h-full flex-1 items-end justify-between gap-1 sm:gap-2">
-              {chartData.map((point, idx) => {
-                const heightPercent =
-                  maxIncome > 0 ? Math.min(100, Math.max(2, (point.income / maxIncome) * 100)) : 2;
-                const isHovered = hoveredIndex === idx;
-                const showLabel =
-                  rangeDays <= 7 || idx % Math.ceil(rangeDays / 7) === 0 || idx === chartData.length - 1;
+            <div className="shrink-0 rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-3 py-1 text-right">
+              <p className="text-[9px] font-bold uppercase tracking-wider text-emerald-700">
+                Latest Value
+              </p>
+              <p className="text-xs font-extrabold text-emerald-800">
+                Tk {latestStockValue.toLocaleString()}
+              </p>
+            </div>
+          </div>
 
-                return (
-                  <div
-                    key={point.date}
-                    onMouseEnter={() => setHoveredIndex(idx)}
-                    onMouseLeave={() => setHoveredIndex(null)}
-                    className="group relative flex h-full flex-1 flex-col items-center justify-end"
-                  >
-                    {/* Tooltip */}
-                    {isHovered && (
-                      <div className="pointer-events-none absolute -top-9 z-20 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white shadow-md">
-                        {point.label}: Tk {point.income.toLocaleString()}
-                      </div>
-                    )}
+          <div className="flex-1 px-5 py-5">
+            <div className="relative flex h-52 items-end gap-1.5 pt-6 sm:gap-2">
+              <div className="pointer-events-none absolute inset-x-0 top-6 bottom-7 flex flex-col justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-14 shrink-0 text-right font-mono text-[10px] text-slate-400">
+                    Tk {Math.round(maxStockValue).toLocaleString()}
+                  </span>
+                  <div className="h-px flex-1 border-t border-dashed border-slate-200/80" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-14 shrink-0 text-right font-mono text-[10px] text-slate-400">
+                    Tk {Math.round(maxStockValue / 2).toLocaleString()}
+                  </span>
+                  <div className="h-px flex-1 border-t border-dashed border-slate-200/80" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-14 shrink-0 text-right font-mono text-[10px] text-slate-400">
+                    Tk 0
+                  </span>
+                  <div className="h-px flex-1 border-t border-slate-200" />
+                </div>
+              </div>
 
-                    {/* Bar */}
-                    <div className="flex w-full flex-1 items-end justify-center pb-7">
-                      <div
-                        style={{ height: `${point.income > 0 ? heightPercent : 2}%` }}
-                        className={`w-full max-w-[34px] rounded-t-lg transition-all duration-200 ${point.income > 0
-                            ? isHovered
-                              ? 'bg-gradient-to-t from-teal-700 to-emerald-500 shadow-sm'
-                              : 'bg-gradient-to-t from-teal-600 to-teal-400/90'
-                            : 'bg-slate-100'
-                          }`}
-                      />
-                    </div>
+              <div className="relative z-10 ml-16 flex h-full flex-1 items-end justify-between gap-1">
+                {chartData.map((point, idx) => {
+                  const pct =
+                    maxStockValue > 0
+                      ? Math.min(100, Math.max(2, (point.stockValue / maxStockValue) * 100))
+                      : 2;
+                  const isHovered = hoveredStockIndex === idx;
+                  const isNearRight = idx >= chartData.length - 2;
+                  const isNearLeft = idx <= 1;
+                  const showLabel =
+                    rangeDays <= 7 ||
+                    idx % Math.ceil(rangeDays / 7) === 0 ||
+                    idx === chartData.length - 1;
 
-                    {/* X-axis Date Label */}
-                    <span
-                      className={`absolute bottom-0 text-[10px] font-semibold transition ${isHovered ? 'text-teal-700' : 'text-slate-400'
-                        } ${showLabel ? 'opacity-100' : 'opacity-0 sm:opacity-0'}`}
+                  return (
+                    <div
+                      key={point.date}
+                      onMouseEnter={() => setHoveredStockIndex(idx)}
+                      onMouseLeave={() => setHoveredStockIndex(null)}
+                      className="group relative flex h-full flex-1 flex-col items-center justify-end"
                     >
-                      {showLabel ? point.label : ''}
-                    </span>
-                  </div>
-                );
-              })}
+                      {isHovered && (
+                        <div
+                          className={`pointer-events-none absolute -top-9 z-30 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-bold text-white shadow-md ${isNearRight
+                              ? 'right-0'
+                              : isNearLeft
+                                ? 'left-0'
+                                : 'left-1/2 -translate-x-1/2'
+                            }`}
+                        >
+                          {point.label}: Tk {point.stockValue.toLocaleString()}
+                        </div>
+                      )}
+
+                      <div className="flex w-full flex-1 items-end justify-center pb-7">
+                        <div
+                          style={{ height: `${point.stockValue > 0 ? pct : 2}%` }}
+                          className={`w-full max-w-[26px] rounded-t-lg transition-all duration-200 ${point.stockValue > 0
+                              ? isHovered
+                                ? 'bg-emerald-700'
+                                : 'bg-gradient-to-t from-emerald-600 to-emerald-400'
+                              : 'bg-slate-100'
+                            }`}
+                        />
+                      </div>
+
+                      <span
+                        className={`absolute bottom-0 text-[10px] font-semibold transition ${isHovered ? 'text-emerald-700' : 'text-slate-400'
+                          } ${showLabel ? 'opacity-100' : 'opacity-0'}`}
+                      >
+                        {showLabel ? point.label : ''}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
@@ -690,7 +884,7 @@ export function DashboardPage() {
               </div>
               <div>
                 <h2 className="text-sm font-bold text-slate-800">Recent Stock Movements</h2>
-                <p className="text-[11px] text-slate-400">Latest stock-in & stock-out ledger entries</p>
+                <p className="text-[11px] text-slate-400">Latest stock-in &amp; stock-out ledger entries</p>
               </div>
             </div>
             <Link

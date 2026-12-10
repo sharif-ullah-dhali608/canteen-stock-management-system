@@ -11,6 +11,32 @@ import { MovementType, StockMovementModel } from './stockMovement.model';
 import { UnitModel } from '../units/unit.model';
 import { syncDailyStockPurchaseExpense } from '../expenses/expenseSync.service';
 
+export function calculateMovingAvgPrice(params: {
+  oldStockQty: number;
+  oldPurchasePrice: number;
+  newStockInQty: number;
+  newUnitPrice?: number;
+}): number {
+  const { oldStockQty, oldPurchasePrice, newStockInQty, newUnitPrice } = params;
+
+  const safeOldQty = Math.max(0, Number(oldStockQty) || 0);
+  const safeOldPrice = Math.max(0, Number(oldPurchasePrice) || 0);
+  const safeNewQty = Math.max(0, Number(newStockInQty) || 0);
+  const safeNewPrice = Number(newUnitPrice);
+
+  if (!Number.isFinite(safeNewPrice) || safeNewPrice <= 0 || safeNewQty <= 0) {
+    return roundCurrency(safeOldPrice);
+  }
+
+  const totalQty = safeOldQty + safeNewQty;
+  if (totalQty <= 0 || safeOldQty <= 0) {
+    return roundCurrency(safeNewPrice);
+  }
+
+  const weightedTotal = safeOldQty * safeOldPrice + safeNewQty * safeNewPrice;
+  return roundCurrency(weightedTotal / totalQty);
+}
+
 export async function listStock(query: Record<string, unknown>) {
   const { page, limit, skip } = parsePagination(query);
   const productFilter: Record<string, unknown> = { status: { $ne: 'archived' } };
@@ -229,6 +255,15 @@ export async function recordStockIn(
       }
     }
 
+    // Read existing stock quantity BEFORE increasing balance for Moving Average calculation
+    const oldStockQty = await getUnitBalance(
+      input.productId,
+      product.unitId,
+      unitId,
+      session,
+    );
+    const oldPurchasePrice = Number(product.purchasePrice ?? 0);
+
     await increaseUnitBalance(
       input.productId,
       product.unitId,
@@ -237,10 +272,17 @@ export async function recordStockIn(
       session,
     );
 
-    if (input.unitPrice !== undefined && input.unitPrice >= 0) {
+    let updatedPurchasePrice = oldPurchasePrice;
+    if (input.unitPrice !== undefined && input.unitPrice > 0) {
+      updatedPurchasePrice = calculateMovingAvgPrice({
+        oldStockQty,
+        oldPurchasePrice,
+        newStockInQty: qty,
+        newUnitPrice: input.unitPrice,
+      });
       await ProductModel.findByIdAndUpdate(
         input.productId,
-        { purchasePrice: roundCurrency(input.unitPrice) },
+        { purchasePrice: updatedPurchasePrice },
         { session },
       );
     }
@@ -279,7 +321,14 @@ export async function recordStockIn(
       action: 'STOCK_IN',
       entityType: 'stockMovement',
       entityId: movement._id,
-      newData: { productId: input.productId, unitId, quantity: qty, newBalance: newQuantity },
+      newData: {
+        productId: input.productId,
+        unitId,
+        quantity: qty,
+        newBalance: newQuantity,
+        oldPurchasePrice,
+        newPurchasePrice: updatedPurchasePrice,
+      },
       requestReference,
       session,
     });

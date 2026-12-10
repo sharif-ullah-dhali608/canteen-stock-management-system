@@ -5,6 +5,8 @@ import { sendSuccess } from '../../utils/apiResponse';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { fromDecimal, roundCurrency, roundQuantity } from '../../utils/decimal';
 import { StockAdjustmentModel } from '../adjustments/stockAdjustment.model';
+import { DailyBalanceModel } from '../daily-balances/dailyBalance.model';
+import { ExpenseModel } from '../expenses/expense.model';
 import { ProductModel } from '../products/product.model';
 import { PurchaseModel } from '../purchases/purchase.model';
 import { StockBalanceModel } from '../stock/stockBalance.model';
@@ -12,6 +14,34 @@ import { StockMovementModel } from '../stock/stockMovement.model';
 
 const router = Router();
 router.use(authenticate, requireRoles('admin', 'manager'));
+
+const IN_MOVEMENT_TYPES = new Set([
+  'opening_stock',
+  'purchase_in',
+  'stock_in',
+  'adjustment_in',
+]);
+
+const OUT_MOVEMENT_TYPES = new Set([
+  'stock_out',
+  'damaged_out',
+  'expired_out',
+  'adjustment_out',
+]);
+
+const COGS_MOVEMENT_TYPES = new Set(['stock_out', 'damaged_out', 'expired_out']);
+
+function formatLocalDateKey(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function parseDateKeyToLocalDate(dateKey: string): Date {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1, 0, 0, 0, 0);
+}
 
 function buildDateFilter(query: Record<string, unknown>) {
   if (!query.startDate && !query.endDate) return undefined;
@@ -109,8 +139,10 @@ router.get(
                 : '',
           })),
       ];
-      const valueQty =
-        qty > 0 ? qty : (allBalances.find((entry) => entry.quantity > 0)?.quantity ?? 0);
+      const totalPositiveQty = allBalances.reduce(
+        (sum, entry) => sum + (entry.quantity > 0 ? entry.quantity : 0),
+        0,
+      );
       return {
         productId: p._id,
         sku: p.sku,
@@ -120,7 +152,7 @@ router.get(
         currentStock: allBalances.map((entry) => `${entry.quantity} ${entry.symbol}`).join(' / '),
         minimumStock: p.minimumStock,
         purchasePrice: p.purchasePrice,
-        stockValue: roundCurrency(valueQty * p.purchasePrice),
+        stockValue: roundCurrency(totalPositiveQty * p.purchasePrice),
         status:
           allBalances.every((entry) => entry.quantity <= 0)
             ? 'out_of_stock'
@@ -149,9 +181,11 @@ router.get(
     const items = products.map((p) => {
       const balance = balanceMap.get(p._id.toString());
       const qty = balance ? fromDecimal(balance.quantity) : 0;
-      const firstAdditional =
-        balance?.additionalBalances?.map((e) => fromDecimal(e.quantity)).find((q) => q > 0) ?? 0;
-      const valueQty = qty > 0 ? qty : firstAdditional;
+      const additionalPositiveQty = (balance?.additionalBalances ?? []).reduce(
+        (sum, e) => sum + Math.max(0, fromDecimal(e.quantity)),
+        0,
+      );
+      const valueQty = Math.max(0, qty) + additionalPositiveQty;
       const val = roundCurrency(valueQty * p.purchasePrice);
       totalUnits += valueQty;
       totalValue += val;
@@ -160,7 +194,7 @@ router.get(
         sku: p.sku,
         name: p.name,
         category: cat?.name ?? '',
-        quantity: valueQty,
+        quantity: roundQuantity(valueQty),
         unitCost: p.purchasePrice,
         totalValue: val,
       };
@@ -177,6 +211,193 @@ router.get(
         items,
       },
       items,
+    );
+  }),
+);
+
+router.get(
+  '/income-summary',
+  asyncHandler(async (req: Request, res: Response) => {
+    const now = new Date();
+    const defaultStart = new Date(now);
+    defaultStart.setDate(now.getDate() - 6);
+    defaultStart.setHours(0, 0, 0, 0);
+
+    const startDate =
+      typeof req.query.startDate === 'string' && req.query.startDate
+        ? new Date(req.query.startDate)
+        : defaultStart;
+    startDate.setHours(0, 0, 0, 0);
+
+    const endDate =
+      typeof req.query.endDate === 'string' && req.query.endDate
+        ? new Date(req.query.endDate)
+        : new Date(now);
+    endDate.setHours(23, 59, 59, 999);
+
+    const dateKeys: string[] = [];
+    const cursor = new Date(startDate);
+    cursor.setHours(0, 0, 0, 0);
+    const endDay = new Date(endDate);
+    endDay.setHours(0, 0, 0, 0);
+
+    while (cursor <= endDay) {
+      dateKeys.push(formatLocalDateKey(cursor));
+      cursor.setDate(cursor.getDate() + 1);
+    }
+
+    const startKey = dateKeys[0] ?? formatLocalDateKey(startDate);
+    const endKey = dateKeys[dateKeys.length - 1] ?? formatLocalDateKey(endDate);
+
+    const [products, currentBalances, dailyBalances, expenses, movementsFromStart] =
+      await Promise.all([
+        ProductModel.find({ status: { $ne: 'archived' } }).lean(),
+        StockBalanceModel.find().lean(),
+        DailyBalanceModel.find({ date: { $gte: startKey, $lte: endKey } }).lean(),
+        ExpenseModel.find({ createdAt: { $gte: startDate, $lte: endDate } }).lean(),
+        StockMovementModel.find({ createdAt: { $gte: startDate } }).lean({ getters: true }),
+      ]);
+
+    const productMap = new Map(products.map((p) => [p._id.toString(), p]));
+
+    const sellByDate = new Map<string, number>();
+    for (const db of dailyBalances) {
+      sellByDate.set(db.date, (sellByDate.get(db.date) ?? 0) + Number(db.totalSell ?? 0));
+    }
+
+    const otherExpenseByDate = new Map<string, number>();
+    for (const exp of expenses) {
+      const key = formatLocalDateKey(new Date(exp.createdAt));
+      const expRecord = exp as { referenceType?: string; source?: string };
+      const isAutoStockPurchase =
+        expRecord.referenceType === 'auto_stock_purchase' ||
+        expRecord.source === 'auto_stock_purchase';
+      if (isAutoStockPurchase) continue;
+      otherExpenseByDate.set(key, (otherExpenseByDate.get(key) ?? 0) + Number(exp.amount ?? 0));
+    }
+
+    const stockOutCostByDate = new Map<string, number>();
+    const deltaFromStart = new Map<string, number>();
+    const dayNetDelta = new Map<string, Map<string, number>>();
+
+    for (const m of movementsFromStart) {
+      const mDate = new Date(m.createdAt);
+      const dayKey = formatLocalDateKey(mDate);
+      const prodId = String(m.productId);
+      const unitId = String(m.unitId);
+      const puKey = `${prodId}::${unitId}`;
+      const qty = fromDecimal(m.quantity);
+      const prod = productMap.get(prodId);
+      const price = Number(prod?.purchasePrice ?? 0);
+
+      if (mDate <= endDate && COGS_MOVEMENT_TYPES.has(m.movementType)) {
+        stockOutCostByDate.set(dayKey, (stockOutCostByDate.get(dayKey) ?? 0) + qty * price);
+      }
+
+      const signedDelta = IN_MOVEMENT_TYPES.has(m.movementType)
+        ? qty
+        : OUT_MOVEMENT_TYPES.has(m.movementType)
+          ? -qty
+          : 0;
+
+      if (signedDelta !== 0) {
+        deltaFromStart.set(puKey, (deltaFromStart.get(puKey) ?? 0) + signedDelta);
+        if (mDate <= endDate) {
+          if (!dayNetDelta.has(dayKey)) dayNetDelta.set(dayKey, new Map());
+          const dMap = dayNetDelta.get(dayKey)!;
+          dMap.set(puKey, (dMap.get(puKey) ?? 0) + signedDelta);
+        }
+      }
+    }
+
+    const currentQtyByProductUnit = new Map<string, number>();
+    for (const bal of currentBalances) {
+      const prodId = String(bal.productId);
+      const prod = productMap.get(prodId);
+      if (!prod) continue;
+      currentQtyByProductUnit.set(`${prodId}::${String(prod.unitId)}`, fromDecimal(bal.quantity));
+      for (const addBal of bal.additionalBalances ?? []) {
+        const addUnitId = String(
+          addBal.unitId && typeof addBal.unitId === 'object' && '_id' in addBal.unitId
+            ? addBal.unitId._id
+            : addBal.unitId,
+        );
+        currentQtyByProductUnit.set(`${prodId}::${addUnitId}`, fromDecimal(addBal.quantity));
+      }
+    }
+
+    const openingQtyByProductUnit = new Map<string, number>();
+    const allPuKeys = new Set<string>([
+      ...currentQtyByProductUnit.keys(),
+      ...deltaFromStart.keys(),
+    ]);
+    for (const k of allPuKeys) {
+      const curr = currentQtyByProductUnit.get(k) ?? 0;
+      const delta = deltaFromStart.get(k) ?? 0;
+      openingQtyByProductUnit.set(k, Math.max(0, curr - delta));
+    }
+
+    const runningQty = new Map<string, number>(openingQtyByProductUnit);
+
+    const rows = dateKeys.map((dateKey) => {
+      const dMap = dayNetDelta.get(dateKey);
+      if (dMap) {
+        for (const [puKey, dQty] of dMap.entries()) {
+          runningQty.set(puKey, Math.max(0, (runningQty.get(puKey) ?? 0) + dQty));
+        }
+      }
+
+      let stockValue = 0;
+      for (const [puKey, qty] of runningQty.entries()) {
+        if (qty <= 0) continue;
+        const [prodId] = puKey.split('::');
+        const prod = productMap.get(prodId);
+        if (!prod) continue;
+        stockValue += qty * Number(prod.purchasePrice ?? 0);
+      }
+
+      const income = roundCurrency(sellByDate.get(dateKey) ?? 0);
+      const stockOutCost = roundCurrency(stockOutCostByDate.get(dateKey) ?? 0);
+      const otherExpenses = roundCurrency(otherExpenseByDate.get(dateKey) ?? 0);
+      const netIncome = roundCurrency(income - stockOutCost - otherExpenses);
+
+      return {
+        date: dateKey,
+        label: parseDateKeyToLocalDate(dateKey).toLocaleDateString('en-GB', {
+          day: '2-digit',
+          month: 'short',
+        }),
+        income,
+        stockOutCost,
+        otherExpenses,
+        netIncome,
+        stockValue: roundCurrency(stockValue),
+      };
+    });
+
+    const totals = rows.reduce(
+      (acc, r) => ({
+        totalIncome: roundCurrency(acc.totalIncome + r.income),
+        totalStockOutCost: roundCurrency(acc.totalStockOutCost + r.stockOutCost),
+        totalOtherExpenses: roundCurrency(acc.totalOtherExpenses + r.otherExpenses),
+        totalNetIncome: roundCurrency(acc.totalNetIncome + r.netIncome),
+        endingStockValue: rows.length > 0 ? rows[rows.length - 1].stockValue : 0,
+      }),
+      {
+        totalIncome: 0,
+        totalStockOutCost: 0,
+        totalOtherExpenses: 0,
+        totalNetIncome: 0,
+        endingStockValue: 0,
+      },
+    );
+
+    respondReport(
+      req,
+      res,
+      'income-net-income-stock-report',
+      { summary: totals, rows },
+      rows,
     );
   }),
 );
