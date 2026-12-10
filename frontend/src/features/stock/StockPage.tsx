@@ -17,10 +17,11 @@ import {
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { useAuth } from '@/features/auth/AuthContext';
 import { api, getErrorMessage } from '@/lib/api';
-import { PaginatedResponse, StockItem, StockMovement, Unit } from '@/types';
+import { Category, PaginatedResponse, StockItem, StockMovement, Unit } from '@/types';
 
 const STOCK_IN_REASONS = [
   'Opening stock',
@@ -49,6 +50,7 @@ export function StockPage() {
   const [productId, setProductId] = useState('');
   const [unitId, setUnitId] = useState('');
   const [quantity, setQuantity] = useState(1);
+  const [unitPrice, setUnitPrice] = useState(0);
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -56,6 +58,7 @@ export function StockPage() {
 
   // Search & Filter states
   const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [stockStateFilter, setStockStateFilter] = useState<'all' | 'in_stock' | 'low_stock' | 'out_of_stock'>('all');
   const [movementTypeFilter, setMovementTypeFilter] = useState<string>('all');
 
@@ -78,6 +81,16 @@ export function StockPage() {
     queryFn: async () =>
       (
         await api.get<PaginatedResponse<Unit>>('/units', {
+          params: { status: 'active', limit: 100 },
+        })
+      ).data.data,
+  });
+
+  const { data: categories = [] } = useQuery({
+    queryKey: ['categories-active'],
+    queryFn: async () =>
+      (
+        await api.get<PaginatedResponse<Category>>('/categories', {
           params: { status: 'active', limit: 100 },
         })
       ).data.data,
@@ -106,10 +119,12 @@ export function StockPage() {
         : item.isLowStock
           ? 'low_stock'
           : 'in_stock';
+      const matchesCategory =
+        categoryFilter === 'all' || item.category?._id === categoryFilter;
       const matchesState = stockStateFilter === 'all' || itemState === stockStateFilter;
-      return matchesSearch && matchesState;
+      return matchesSearch && matchesCategory && matchesState;
     });
-  }, [stockItems, searchQuery, stockStateFilter]);
+  }, [stockItems, searchQuery, categoryFilter, stockStateFilter]);
 
   const filteredMovements = useMemo(() => {
     return movements.filter((m) => {
@@ -129,14 +144,17 @@ export function StockPage() {
   const allowedUnitIds = selectedStockItem?.allowedUnits?.map((unit) =>
     typeof unit === 'object' ? unit._id : unit,
   );
-  const availableUnits = units.filter((unit) =>
-    allowedUnitIds
-      ? allowedUnitIds.includes(unit._id)
-      : unit._id ===
-      (selectedStockItem?.unit && typeof selectedStockItem.unit === 'object'
-        ? selectedStockItem.unit._id
-        : ''),
-  );
+  const availableUnits =
+    modalMode === 'in'
+      ? units
+      : units.filter((unit) =>
+          allowedUnitIds
+            ? allowedUnitIds.includes(unit._id)
+            : unit._id ===
+              (selectedStockItem?.unit && typeof selectedStockItem.unit === 'object'
+                ? selectedStockItem.unit._id
+                : ''),
+        );
   const selectedUnit = availableUnits.find((unit) => unit._id === unitId)?.symbol ?? '';
 
   const submitMutation = useMutation({
@@ -152,6 +170,7 @@ export function StockPage() {
         productId,
         unitId,
         quantity,
+        ...(modalMode === 'in' ? { unitPrice } : {}),
         reason,
         notes,
         ...(modalMode === 'out' ? { movementType } : {}),
@@ -186,6 +205,7 @@ export function StockPage() {
         : '',
     );
     setQuantity(1);
+    setUnitPrice(initialProduct?.purchasePrice ?? 0);
     setReason(mode === 'in' ? STOCK_IN_REASONS[0] : STOCK_OUT_REASONS[0]);
     setNotes('');
   };
@@ -331,6 +351,19 @@ export function StockPage() {
                   className="input input-bordered input-sm h-9 w-full rounded-xl pl-9 text-sm sm:w-64 focus:border-teal-500 focus:outline-none"
                 />
               </div>
+
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="select select-bordered select-sm h-9 rounded-xl text-xs font-semibold uppercase text-slate-600 focus:border-teal-500 focus:outline-none"
+              >
+                <option value="all">All Categories</option>
+                {categories.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
 
               <select
                 value={stockStateFilter}
@@ -626,37 +659,40 @@ export function StockPage() {
                 <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-600">
                   Product <span className="text-rose-500">*</span>
                 </label>
-                <select
-                  className="select select-bordered select-sm h-10 w-full rounded-xl text-sm font-medium focus:border-teal-500 focus:outline-none"
+                <SearchableSelect
                   value={productId}
-                  onChange={(e) => {
+                  buttonClassName="h-10 rounded-xl text-sm"
+                  placeholder="Select product..."
+                  searchPlaceholder="Search product by name, SKU, or category..."
+                  options={stockItems.map((item) => {
+                    const avail = (item.balances ?? [])
+                      .map((balance) => {
+                        const symbol =
+                          balance.unit && typeof balance.unit === 'object'
+                            ? balance.unit.symbol
+                            : '';
+                        return `${balance.quantity} ${symbol}`;
+                      })
+                      .join(' / ');
+                    return {
+                      value: item.productId,
+                      label: `${item.sku} - ${item.name} (Avail: ${avail})`,
+                      searchText: `${item.sku} ${item.name} ${item.category?.name ?? ''}`,
+                    };
+                  })}
+                  onChange={(selectedId) => {
                     const selectedProduct = stockItems.find(
-                      (item) => item.productId === e.target.value,
+                      (item) => item.productId === selectedId,
                     );
-                    setProductId(e.target.value);
+                    setProductId(selectedId);
                     setUnitId(
                       typeof selectedProduct?.unit === 'object' && selectedProduct.unit
                         ? selectedProduct.unit._id
                         : '',
                     );
+                    setUnitPrice(selectedProduct?.purchasePrice ?? 0);
                   }}
-                >
-                  {stockItems.map((item) => (
-                    <option key={item.productId} value={item.productId}>
-                      {item.sku} - {item.name} (Avail:{' '}
-                      {(item.balances ?? [])
-                        .map((balance) => {
-                          const symbol =
-                            balance.unit && typeof balance.unit === 'object'
-                              ? balance.unit.symbol
-                              : '';
-                          return `${balance.quantity} ${symbol}`;
-                        })
-                        .join(' / ')}
-                      )
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -693,6 +729,32 @@ export function StockPage() {
                   />
                 </div>
               </div>
+
+              {modalMode === 'in' && (
+                <div className="grid grid-cols-1 gap-4 rounded-xl border border-teal-100 bg-teal-50/50 p-3.5 sm:grid-cols-2 sm:items-end">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-600">
+                      Rate (Tk / {selectedUnit || 'unit'})
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="input input-bordered input-sm h-10 w-full rounded-xl bg-white text-sm font-bold focus:border-teal-500 focus:outline-none"
+                      value={unitPrice}
+                      onChange={(e) => setUnitPrice(Number(e.target.value))}
+                    />
+                  </div>
+                  <div className="rounded-xl border border-teal-200 bg-white px-3.5 py-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Calculated Value ({quantity || 0} {selectedUnit || 'unit'})
+                    </p>
+                    <p className="text-base font-extrabold text-teal-700">
+                      Tk {((quantity || 0) * (unitPrice || 0)).toFixed(2)}
+                    </p>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-600">

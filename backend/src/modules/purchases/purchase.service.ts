@@ -275,6 +275,14 @@ export async function receivePurchase(id: string, actorId: string, requestRefere
         session,
       );
 
+      if (typeof item.unitPrice === 'number' && item.unitPrice > 0) {
+        await ProductModel.findByIdAndUpdate(
+          item.productId,
+          { purchasePrice: roundCurrency(item.unitPrice) },
+          { session },
+        );
+      }
+
       await StockMovementModel.create(
         [
           {

@@ -1,6 +1,6 @@
 import { withTransaction } from '../../database/transaction';
 import { AppError } from '../../utils/AppError';
-import { fromDecimal, roundQuantity, toDecimal128 } from '../../utils/decimal';
+import { fromDecimal, roundCurrency, roundQuantity, toDecimal128 } from '../../utils/decimal';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination';
 import { recordAuditLog } from '../audit-logs/auditLog.service';
 import { ProductModel } from '../products/product.model';
@@ -9,6 +9,7 @@ import { StockBalanceModel } from './stockBalance.model';
 import { decreaseUnitBalance, getUnitBalance, increaseUnitBalance } from './stockBalance.service';
 import { MovementType, StockMovementModel } from './stockMovement.model';
 import { UnitModel } from '../units/unit.model';
+import { syncDailyStockPurchaseExpense } from '../expenses/expenseSync.service';
 
 export async function listStock(query: Record<string, unknown>) {
   const { page, limit, skip } = parsePagination(query);
@@ -79,6 +80,10 @@ export async function listStock(query: Record<string, unknown>) {
       return all.findIndex((candidate) => getId(candidate) === getId(unit)) === index;
     });
     const hasStock = currentStock > 0 || additionalBalances.some((entry) => entry.quantity > 0);
+    const valueQty =
+      currentStock > 0
+        ? currentStock
+        : (additionalBalances.find((entry) => entry.quantity > 0)?.quantity ?? 0);
     return {
       productId: p._id,
       sku: p.sku,
@@ -94,7 +99,7 @@ export async function listStock(query: Record<string, unknown>) {
         { unit: p.unitId, quantity: currentStock },
         ...additionalBalances,
       ],
-      stockValue: Number((currentStock * p.purchasePrice).toFixed(2)),
+      stockValue: Number((valueQty * p.purchasePrice).toFixed(2)),
       isLowStock: currentStock > 0 && currentStock <= p.minimumStock,
       isOutOfStock: !hasStock,
       status: p.status,
@@ -177,6 +182,7 @@ export async function recordStockIn(
     productId: string;
     unitId?: string;
     quantity: number;
+    unitPrice?: number;
     reason: string;
     reference?: string;
     notes?: string;
@@ -195,9 +201,19 @@ export async function recordStockIn(
   const unitId = input.unitId ?? product.unitId.toString();
   const unit = await UnitModel.findOne({ _id: unitId, status: 'active' }).lean();
   if (!unit) throw new AppError(404, 'Active unit not found', 'UNIT_NOT_FOUND');
-  await assertProductUnitAllowed(product, unitId);
 
-  return withTransaction(async (session) => {
+  const result = await withTransaction(async (session) => {
+    const isPrimaryUnit = product.unitId.toString() === unitId;
+    const isAdditionalUnit = (product.additionalUnitIds ?? []).some(
+      (id) => id.toString() === unitId,
+    );
+    if (!isPrimaryUnit && !isAdditionalUnit) {
+      await ProductModel.findByIdAndUpdate(
+        input.productId,
+        { $addToSet: { additionalUnitIds: unitId } },
+        { session },
+      );
+    }
     if (input.idempotencyKey) {
       const dup = await StockMovementModel.findOne({ idempotencyKey: input.idempotencyKey })
         .session(session)
@@ -220,6 +236,14 @@ export async function recordStockIn(
       qty,
       session,
     );
+
+    if (input.unitPrice !== undefined && input.unitPrice >= 0) {
+      await ProductModel.findByIdAndUpdate(
+        input.productId,
+        { purchasePrice: roundCurrency(input.unitPrice) },
+        { session },
+      );
+    }
 
     const movementType: MovementType =
       input.reason.toLowerCase() === 'opening stock' ? 'opening_stock' : 'stock_in';
@@ -265,6 +289,9 @@ export async function recordStockIn(
       balance: newQuantity,
     };
   });
+
+  await syncDailyStockPurchaseExpense(new Date(), actorId);
+  return result;
 }
 
 function resolveOutMovementType(reason: string, explicit?: MovementType): MovementType {
@@ -300,9 +327,19 @@ export async function recordStockOut(
   const unitId = input.unitId ?? product.unitId.toString();
   const unit = await UnitModel.findOne({ _id: unitId, status: 'active' }).lean();
   if (!unit) throw new AppError(404, 'Active unit not found', 'UNIT_NOT_FOUND');
-  await assertProductUnitAllowed(product, unitId);
 
   return withTransaction(async (session) => {
+    const isPrimaryUnit = product.unitId.toString() === unitId;
+    const isAdditionalUnit = (product.additionalUnitIds ?? []).some(
+      (id) => id.toString() === unitId,
+    );
+    if (!isPrimaryUnit && !isAdditionalUnit) {
+      await ProductModel.findByIdAndUpdate(
+        input.productId,
+        { $addToSet: { additionalUnitIds: unitId } },
+        { session },
+      );
+    }
     if (input.idempotencyKey) {
       const dup = await StockMovementModel.findOne({ idempotencyKey: input.idempotencyKey })
         .session(session)

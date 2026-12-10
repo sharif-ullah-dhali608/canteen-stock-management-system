@@ -49,6 +49,7 @@ export function ProductsPage() {
   const [editing, setEditing] = useState<Product | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [primaryAddQty, setPrimaryAddQty] = useState<number>(0);
   const [additionalQuantities, setAdditionalQuantities] = useState<Record<string, number>>({});
 
   const { data: productsData, isLoading } = useQuery({
@@ -114,24 +115,56 @@ export function ProductsPage() {
     mutationFn: async (values: ProductForm) => {
       if (editing) {
         const result = await api.patch(`/products/${editing._id}`, values);
-        const entries = getAdditionalStockEntries(values.additionalUnitIds);
+        const getCurrentUnitQty = (uId: string) => {
+          const found = editing.balances?.find((b) => {
+            const bid = b.unit && typeof b.unit === 'object' ? b.unit._id : b.unit;
+            return bid === uId;
+          });
+          if (found) return found.quantity;
+          const primaryId = typeof editing.unitId === 'object' ? editing.unitId._id : editing.unitId;
+          return uId === primaryId ? (editing.currentStock ?? 0) : 0;
+        };
+
+        const unitTargets = [
+          { unitId: values.unitId, targetQty: primaryAddQty },
+          ...values.additionalUnitIds.map((uId) => ({
+            unitId: uId,
+            targetQty: additionalQuantities[uId] ?? 0,
+          })),
+        ];
+
         let completedEntries = 0;
-        for (const entry of entries) {
+        for (const entry of unitTargets) {
+          const currentQty = getCurrentUnitQty(entry.unitId);
+          const diff = Number((entry.targetQty - currentQty).toFixed(4));
+          if (diff === 0) continue;
           try {
-            await api.post('/stock/in', {
-              productId: editing._id,
-              ...entry,
-              reason: 'Other authorized addition',
-              notes: 'Added from product edit form',
-            });
+            if (diff > 0) {
+              await api.post('/stock/in', {
+                productId: editing._id,
+                unitId: entry.unitId,
+                quantity: diff,
+                reason: 'Other authorized addition',
+                notes: 'Updated from product edit form',
+              });
+            } else {
+              await api.post('/stock/out', {
+                productId: editing._id,
+                unitId: entry.unitId,
+                quantity: Math.abs(diff),
+                movementType: 'stock_out',
+                reason: 'Other approved removal',
+                notes: 'Updated from product edit form',
+              });
+            }
             completedEntries += 1;
           } catch (error) {
             const partialMessage =
               completedEntries > 0
-                ? `${completedEntries} unit stock addition(s) succeeded before the next addition failed. `
+                ? `${completedEntries} unit stock update(s) succeeded before the next update failed. `
                 : '';
             throw new Error(
-              `Product details were saved. ${partialMessage}Stock addition failed: ${getErrorMessage(error)}`,
+              `Product details were saved. ${partialMessage}Stock update failed: ${getErrorMessage(error)}`,
             );
           }
         }
@@ -150,6 +183,7 @@ export function ProductsPage() {
       showSuccess(editing ? 'Product updated successfully.' : 'New product added successfully.');
       setModalOpen(false);
       setEditing(null);
+      setPrimaryAddQty(0);
       setAdditionalQuantities({});
       setErrorMsg('');
       reset();
@@ -175,6 +209,7 @@ export function ProductsPage() {
   const openCreate = () => {
     setEditing(null);
     setErrorMsg('');
+    setPrimaryAddQty(0);
     setAdditionalQuantities({});
     reset({
       sku: '',
@@ -194,13 +229,29 @@ export function ProductsPage() {
   const openEdit = (p: Product) => {
     setEditing(p);
     setErrorMsg('');
-    setAdditionalQuantities({});
+    const primaryUnitId = typeof p.unitId === 'object' ? p.unitId._id : p.unitId;
+    const initialAdditionalQuantities: Record<string, number> = {};
+    let initialPrimaryQty = p.currentStock ?? 0;
+
+    for (const balance of p.balances ?? []) {
+      const bUnitId =
+        balance.unit && typeof balance.unit === 'object' ? balance.unit._id : balance.unit;
+      if (!bUnitId) continue;
+      if (bUnitId === primaryUnitId) {
+        initialPrimaryQty = balance.quantity;
+      } else {
+        initialAdditionalQuantities[bUnitId] = balance.quantity;
+      }
+    }
+
+    setPrimaryAddQty(initialPrimaryQty);
+    setAdditionalQuantities(initialAdditionalQuantities);
     reset({
       sku: p.sku,
       name: p.name,
       description: p.description,
       categoryId: typeof p.categoryId === 'object' ? p.categoryId._id : p.categoryId,
-      unitId: typeof p.unitId === 'object' ? p.unitId._id : p.unitId,
+      unitId: primaryUnitId,
       additionalUnitIds: [
         ...(p.additionalUnitIds ?? []).map((unit) => (typeof unit === 'object' ? unit._id : unit)),
         ...(p.balances ?? []).map((balance) =>
@@ -330,6 +381,7 @@ export function ProductsPage() {
                 <th className="py-3.5">Units</th>
                 <th className="py-3.5">Purchase Price</th>
                 <th className="py-3.5">Current Stock</th>
+                <th className="py-3.5">Total Value</th>
                 <th className="py-3.5">Min Level</th>
                 <th className="py-3.5">Status</th>
                 {isAdmin && <th className="py-3.5 pr-6 text-right">Actions</th>}
@@ -338,13 +390,13 @@ export function ProductsPage() {
             <tbody className="divide-y divide-slate-100 text-sm">
               {isLoading ? (
                 <tr>
-                  <td colSpan={isAdmin ? 9 : 8} className="py-12 text-center text-slate-400">
+                  <td colSpan={isAdmin ? 10 : 9} className="py-12 text-center text-slate-400">
                     <span className="loading loading-spinner loading-md text-teal-600" />
                   </td>
                 </tr>
               ) : products.length === 0 ? (
                 <tr>
-                  <td colSpan={isAdmin ? 9 : 8} className="py-12 text-center">
+                  <td colSpan={isAdmin ? 10 : 9} className="py-12 text-center">
                     <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
                       <Package className="h-6 w-6" />
                     </div>
@@ -411,6 +463,16 @@ export function ProductsPage() {
                           return `${balance.quantity} ${symbol}`;
                         })
                         .join(' / ') || `${p.currentStock ?? 0}`}
+                    </td>
+
+                    <td className="py-3.5 font-bold text-emerald-700">
+                      Tk{' '}
+                      {(
+                        ((p.currentStock ?? 0) > 0
+                          ? (p.currentStock ?? 0)
+                          : (p.balances?.find((b) => b.quantity > 0)?.quantity ?? 0)) *
+                        p.purchasePrice
+                      ).toFixed(2)}
                     </td>
 
                     <td className="py-3.5 text-slate-500">{p.minimumStock}</td>
@@ -598,17 +660,34 @@ export function ProductsPage() {
                       ))}
                   </div>
 
-                  {(watch('additionalUnitIds') ?? []).length > 0 && (
+                  {(editing || (watch('additionalUnitIds') ?? []).length > 0) && (
                     <div className="mt-3 grid grid-cols-1 gap-3 border-t border-slate-200/80 pt-3 sm:grid-cols-2">
+                      {editing && (() => {
+                        const primaryUnit = units.find((item) => item._id === watch('unitId'));
+                        if (!primaryUnit) return null;
+                        return (
+                          <div>
+                            <label className="mb-1 block text-xs font-bold text-slate-600">
+                              {primaryUnit.symbol} Stock (Primary)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              className="input input-bordered input-sm h-9 w-full rounded-xl bg-white text-sm font-semibold focus:border-teal-500 focus:outline-none"
+                              value={primaryAddQty}
+                              onChange={(event) => setPrimaryAddQty(Number(event.target.value))}
+                            />
+                          </div>
+                        );
+                      })()}
                       {(watch('additionalUnitIds') ?? []).map((unitId) => {
                         const unit = units.find((item) => item._id === unitId);
                         if (!unit) return null;
                         return (
                           <div key={unitId}>
                             <label className="mb-1 block text-xs font-bold text-slate-600">
-                              {editing
-                                ? `Add ${unit.symbol} stock now`
-                                : `Opening stock (${unit.symbol})`}
+                              {editing ? `${unit.symbol} Stock` : `Opening stock (${unit.symbol})`}
                             </label>
                             <input
                               type="number"
@@ -629,9 +708,9 @@ export function ProductsPage() {
                     </div>
                   )}
 
-                  {editing && (watch('additionalUnitIds') ?? []).length > 0 && (
+                  {editing && (
                     <p className="mt-2 text-xs text-teal-700">
-                      Entering a quantity adds it to the current stock; it does not replace the balance.
+                      Editing a quantity updates the stock directly to that exact value.
                     </p>
                   )}
                 </div>
@@ -741,4 +820,4 @@ export function ProductsPage() {
       )}
     </div>
   );
-}
+} 

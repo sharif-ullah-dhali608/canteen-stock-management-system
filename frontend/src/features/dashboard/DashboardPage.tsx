@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
@@ -6,6 +6,7 @@ import {
   ArrowLeftRight,
   ArrowRight,
   ArrowUpCircle,
+  BarChart3,
   Boxes,
   Calendar,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   Coins,
   Layers,
   PackageX,
+  TrendingUp,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -33,8 +35,27 @@ type DashboardExtendedSummary = DashboardSummary & {
   closedAt?: string | null;
 };
 
+interface DailyIncomePoint {
+  date: string; // YYYY-MM-DD
+  label: string; // e.g. 11 Dec
+  income: number;
+}
+
+function formatLocalDateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatShortLabel(date: Date): string {
+  return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+}
+
 export function DashboardPage() {
   const [now, setNow] = useState<Date>(() => new Date());
+  const [rangeDays, setRangeDays] = useState<7 | 14 | 30>(7);
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -50,6 +71,20 @@ export function DashboardPage() {
       (await api.get<ApiResponse<DashboardExtendedSummary>>('/dashboard/summary')).data.data,
   });
 
+  const { data: dailyIncomeApi } = useQuery({
+    queryKey: ['dashboard-daily-income', rangeDays],
+    queryFn: async () => {
+      try {
+        const res = await api.get<ApiResponse<DailyIncomePoint[]>>(
+          `/dashboard/daily-income?days=${rangeDays}`,
+        );
+        return res.data.data ?? [];
+      } catch {
+        return [];
+      }
+    },
+  });
+
   const { data: lowStock = [] } = useQuery({
     queryKey: ['dashboard-low-stock'],
     queryFn: async () => (await api.get<ApiResponse<Product[]>>('/dashboard/low-stock')).data.data,
@@ -60,6 +95,55 @@ export function DashboardPage() {
     queryFn: async () =>
       (await api.get<ApiResponse<StockMovement[]>>('/dashboard/recent-movements')).data.data,
   });
+
+  const chartData = useMemo<DailyIncomePoint[]>(() => {
+    const todayKey = formatLocalDateKey(new Date());
+    const todaySell = Number(summary?.totalSell ?? 0);
+
+    const apiMap = new Map<string, number>();
+    if (Array.isArray(dailyIncomeApi)) {
+      for (const item of dailyIncomeApi) {
+        if (item?.date) {
+          apiMap.set(item.date, Number(item.income ?? 0));
+        }
+      }
+    }
+
+    const points: DailyIncomePoint[] = [];
+    for (let i = rangeDays - 1; i >= 0; i--) {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - i);
+      const key = formatLocalDateKey(d);
+
+      let income = apiMap.get(key) ?? 0;
+      if (!apiMap.has(key) && key === todayKey) {
+        income = todaySell;
+      }
+
+      points.push({
+        date: key,
+        label: formatShortLabel(d),
+        income: Math.max(0, Number(income.toFixed(2))),
+      });
+    }
+    return points;
+  }, [dailyIncomeApi, rangeDays, summary?.totalSell]);
+
+  const maxIncome = useMemo(() => {
+    const highest = Math.max(...chartData.map((p) => p.income), 0);
+    return highest > 0 ? highest * 1.15 : 1000;
+  }, [chartData]);
+
+  const totalPeriodIncome = useMemo(
+    () => chartData.reduce((acc, item) => acc + item.income, 0),
+    [chartData],
+  );
+
+  const avgDailyIncome = useMemo(
+    () => (chartData.length > 0 ? totalPeriodIncome / chartData.length : 0),
+    [chartData.length, totalPeriodIncome],
+  );
 
   if (isLoading) {
     return (
@@ -116,8 +200,8 @@ export function DashboardPage() {
             {items.map((m) => {
               const qty =
                 typeof m.quantity === 'object' &&
-                m.quantity !== null &&
-                '$numberDecimal' in m.quantity
+                  m.quantity !== null &&
+                  '$numberDecimal' in m.quantity
                   ? Number((m.quantity as { $numberDecimal: string }).$numberDecimal)
                   : m.quantity;
               const productName =
@@ -150,6 +234,8 @@ export function DashboardPage() {
       </div>
     );
   };
+
+  const activePoint = hoveredIndex !== null ? chartData[hoveredIndex] : null;
 
   return (
     <div className="space-y-6">
@@ -198,6 +284,7 @@ export function DashboardPage() {
           </p>
           <p className="mt-1 text-xs font-medium text-emerald-600">{weekdayName}</p>
         </div>
+
         <div className="rounded-2xl border border-slate-200/90 border-l-4 border-l-slate-500 bg-white p-5 shadow-sm transition hover:shadow-md">
           <div className="flex items-center justify-between">
             <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
@@ -251,7 +338,6 @@ export function DashboardPage() {
 
       {/* Primary KPI Cards (4 Columns) */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {/* Total Products */}
         <div className="rounded-2xl border border-slate-200/90 border-l-4 border-l-teal-500 bg-white p-5 shadow-sm">
           <div className="flex items-start justify-between">
             <div>
@@ -274,7 +360,6 @@ export function DashboardPage() {
           </p>
         </div>
 
-        {/* Inventory Value */}
         <div className="rounded-2xl border border-slate-200/90 border-l-4 border-l-emerald-500 bg-white p-5 shadow-sm">
           <div className="flex items-start justify-between">
             <div>
@@ -294,7 +379,6 @@ export function DashboardPage() {
           </p>
         </div>
 
-        {/* Low Stock Alerts */}
         <div className="rounded-2xl border border-slate-200/90 border-l-4 border-l-amber-500 bg-white p-5 shadow-sm">
           <div className="flex items-start justify-between">
             <div>
@@ -315,7 +399,6 @@ export function DashboardPage() {
           </p>
         </div>
 
-        {/* Pending Approvals */}
         <div className="rounded-2xl border border-slate-200/90 border-l-4 border-l-sky-500 bg-white p-5 shadow-sm">
           <div className="flex items-start justify-between">
             <div>
@@ -336,6 +419,149 @@ export function DashboardPage() {
             - Counts:{' '}
             <span className="font-bold text-slate-700">{summary?.pendingStockCounts ?? 0}</span>
           </p>
+        </div>
+      </div>
+
+      {/* Day-wise Income Graph Card */}
+      <div className="overflow-hidden rounded-2xl border border-slate-200/90 border-l-4 border-l-teal-500 bg-white shadow-sm">
+        <div className="flex flex-col justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 text-teal-600">
+              <BarChart3 className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-800 sm:text-base">
+                  Day-wise Income Trend
+                </h2>
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  <TrendingUp className="h-3 w-3" />
+                  Daily Sales
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">
+                {activePoint ? (
+                  <>
+                    <span className="font-semibold text-slate-700">{activePoint.date}</span> · Income:{' '}
+                    <span className="font-bold text-teal-700">
+                      Tk {activePoint.income.toLocaleString()}
+                    </span>
+                  </>
+                ) : (
+                  `Hover any day bar to inspect exact daily income (Last ${rangeDays} days)`
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="hidden rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-1.5 text-right md:block">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                {rangeDays}-Day Total / Avg
+              </p>
+              <p className="text-xs font-extrabold text-slate-800">
+                <span className="text-teal-700">Tk {totalPeriodIncome.toLocaleString()}</span>
+                <span className="mx-1.5 text-slate-300">|</span>
+                <span className="text-slate-600">
+                  Avg Tk {Math.round(avgDailyIncome).toLocaleString()}/d
+                </span>
+              </p>
+            </div>
+
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+              {([7, 14, 30] as const).map((days) => {
+                const active = rangeDays === days;
+                return (
+                  <button
+                    key={days}
+                    type="button"
+                    onClick={() => setRangeDays(days)}
+                    className={`rounded-lg px-3 py-1 text-xs font-bold transition ${active
+                        ? 'bg-teal-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                      }`}
+                  >
+                    {days}D
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        <div className="px-5 py-5">
+          {/* Horizontal grid lines + Bar columns */}
+          <div className="relative flex h-56 items-end gap-1.5 pt-6 sm:gap-2.5">
+            {/* Subtle horizontal guidelines */}
+            <div className="pointer-events-none absolute inset-x-0 top-6 bottom-7 flex flex-col justify-between">
+              <div className="flex items-center gap-2">
+                <span className="w-14 shrink-0 text-right font-mono text-[10px] text-slate-400">
+                  Tk {Math.round(maxIncome).toLocaleString()}
+                </span>
+                <div className="h-px flex-1 border-t border-dashed border-slate-200/80" />
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="w-14 shrink-0 text-right font-mono text-[10px] text-slate-400">
+                  Tk {Math.round(maxIncome / 2).toLocaleString()}
+                </span>
+                <div className="h-px flex-1 border-t border-dashed border-slate-200/80" />
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="w-14 shrink-0 text-right font-mono text-[10px] text-slate-400">
+                  Tk 0
+                </span>
+                <div className="h-px flex-1 border-t border-slate-200" />
+              </div>
+            </div>
+
+            {/* Bars container aligned with grid */}
+            <div className="relative z-10 ml-16 flex h-full flex-1 items-end justify-between gap-1 sm:gap-2">
+              {chartData.map((point, idx) => {
+                const heightPercent =
+                  maxIncome > 0 ? Math.min(100, Math.max(2, (point.income / maxIncome) * 100)) : 2;
+                const isHovered = hoveredIndex === idx;
+                const showLabel =
+                  rangeDays <= 7 || idx % Math.ceil(rangeDays / 7) === 0 || idx === chartData.length - 1;
+
+                return (
+                  <div
+                    key={point.date}
+                    onMouseEnter={() => setHoveredIndex(idx)}
+                    onMouseLeave={() => setHoveredIndex(null)}
+                    className="group relative flex h-full flex-1 flex-col items-center justify-end"
+                  >
+                    {/* Tooltip */}
+                    {isHovered && (
+                      <div className="pointer-events-none absolute -top-9 z-20 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white shadow-md">
+                        {point.label}: Tk {point.income.toLocaleString()}
+                      </div>
+                    )}
+
+                    {/* Bar */}
+                    <div className="flex w-full flex-1 items-end justify-center pb-7">
+                      <div
+                        style={{ height: `${point.income > 0 ? heightPercent : 2}%` }}
+                        className={`w-full max-w-[34px] rounded-t-lg transition-all duration-200 ${point.income > 0
+                            ? isHovered
+                              ? 'bg-gradient-to-t from-teal-700 to-emerald-500 shadow-sm'
+                              : 'bg-gradient-to-t from-teal-600 to-teal-400/90'
+                            : 'bg-slate-100'
+                          }`}
+                      />
+                    </div>
+
+                    {/* X-axis Date Label */}
+                    <span
+                      className={`absolute bottom-0 text-[10px] font-semibold transition ${isHovered ? 'text-teal-700' : 'text-slate-400'
+                        } ${showLabel ? 'opacity-100' : 'opacity-0 sm:opacity-0'}`}
+                    >
+                      {showLabel ? point.label : ''}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -392,7 +618,6 @@ export function DashboardPage() {
 
       {/* Bottom Data Tables Grid (2 Columns - Equal Height) */}
       <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2">
-        {/* Low-Stock Products Table */}
         <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 border-l-4 border-l-amber-500 bg-white shadow-sm">
           <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
             <div className="flex items-center gap-2.5">
@@ -457,7 +682,6 @@ export function DashboardPage() {
           )}
         </div>
 
-        {/* Recent Stock Movements Table */}
         <div className="flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 border-l-4 border-l-teal-500 bg-white shadow-sm">
           <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
             <div className="flex items-center gap-2.5">

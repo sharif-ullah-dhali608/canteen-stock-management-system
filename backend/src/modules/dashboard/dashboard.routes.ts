@@ -85,8 +85,14 @@ router.get(
     for (const p of products) {
       const balance = balanceMap.get(p._id.toString());
       const defaultQuantity = balance?.defaultQuantity ?? 0;
+      const firstAdditional =
+        balances
+          .find((b) => b.productId.toString() === p._id.toString())
+          ?.additionalBalances?.map((e) => fromDecimal(e.quantity))
+          .find((q) => q > 0) ?? 0;
+      const valueQty = defaultQuantity > 0 ? defaultQuantity : firstAdditional;
       totalStockQuantity += balance?.totalQuantity ?? 0;
-      totalInventoryValue += defaultQuantity * p.purchasePrice;
+      totalInventoryValue += valueQty * p.purchasePrice;
       if (!balance?.hasStock) outOfStockCount++;
       else if (defaultQuantity > 0 && defaultQuantity <= p.minimumStock) lowStockCount++;
     }

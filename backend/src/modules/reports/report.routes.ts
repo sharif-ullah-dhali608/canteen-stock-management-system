@@ -109,6 +109,8 @@ router.get(
                 : '',
           })),
       ];
+      const valueQty =
+        qty > 0 ? qty : (allBalances.find((entry) => entry.quantity > 0)?.quantity ?? 0);
       return {
         productId: p._id,
         sku: p.sku,
@@ -118,7 +120,7 @@ router.get(
         currentStock: allBalances.map((entry) => `${entry.quantity} ${entry.symbol}`).join(' / '),
         minimumStock: p.minimumStock,
         purchasePrice: p.purchasePrice,
-        stockValue: roundCurrency(qty * p.purchasePrice),
+        stockValue: roundCurrency(valueQty * p.purchasePrice),
         status:
           allBalances.every((entry) => entry.quantity <= 0)
             ? 'out_of_stock'
@@ -140,23 +142,25 @@ router.get(
       .populate('unitId', 'symbol')
       .lean();
     const balances = await StockBalanceModel.find().lean();
-    const balanceMap = new Map(
-      balances.map((b) => [b.productId.toString(), fromDecimal(b.quantity)]),
-    );
+    const balanceMap = new Map(balances.map((b) => [b.productId.toString(), b]));
 
     let totalValue = 0;
     let totalUnits = 0;
     const items = products.map((p) => {
-      const qty = balanceMap.get(p._id.toString()) ?? 0;
-      const val = roundCurrency(qty * p.purchasePrice);
-      totalUnits += qty;
+      const balance = balanceMap.get(p._id.toString());
+      const qty = balance ? fromDecimal(balance.quantity) : 0;
+      const firstAdditional =
+        balance?.additionalBalances?.map((e) => fromDecimal(e.quantity)).find((q) => q > 0) ?? 0;
+      const valueQty = qty > 0 ? qty : firstAdditional;
+      const val = roundCurrency(valueQty * p.purchasePrice);
+      totalUnits += valueQty;
       totalValue += val;
       const cat = p.categoryId as unknown as { name?: string } | null;
       return {
         sku: p.sku,
         name: p.name,
         category: cat?.name ?? '',
-        quantity: qty,
+        quantity: valueQty,
         unitCost: p.purchasePrice,
         totalValue: val,
       };

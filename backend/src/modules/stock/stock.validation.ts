@@ -6,6 +6,7 @@ export const stockInSchema = z.object({
   productId: objectIdString,
   unitId: objectIdString.optional(),
   quantity: z.coerce.number().positive('Quantity must be greater than zero'),
+  unitPrice: z.coerce.number().min(0).optional(),
   reason: z.string().min(1).max(200).trim(),
   reference: z.string().max(100).trim().optional().default(''),
   notes: z.string().max(500).trim().optional().default(''),

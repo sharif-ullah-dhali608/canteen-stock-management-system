@@ -4,9 +4,10 @@ import { fromDecimal, roundQuantity, toDecimal128 } from '../../utils/decimal';
 import { buildPaginationMeta, parsePagination } from '../../utils/pagination';
 import { recordAuditLog } from '../audit-logs/auditLog.service';
 import { CategoryModel } from '../categories/category.model';
+import { syncDailyStockPurchaseExpense } from '../expenses/expenseSync.service';
+import { PurchaseModel } from '../purchases/purchase.model';
 import { StockBalanceModel } from '../stock/stockBalance.model';
 import { StockMovementModel } from '../stock/stockMovement.model';
-import { PurchaseModel } from '../purchases/purchase.model';
 import { UnitModel } from '../units/unit.model';
 import { ProductModel } from './product.model';
 
@@ -69,16 +70,18 @@ export async function listProducts(query: Record<string, unknown>) {
       balances: [
         { unit: p.unitId, quantity: currentStock },
         ...configuredBalances,
-        ...(balance?.additionalBalances ?? []).map((entry) => ({
-          unit: entry.unitId,
-          quantity: fromDecimal(entry.quantity),
-        })).filter((entry) => {
-          const unitId =
-            entry.unit && typeof entry.unit === 'object' && '_id' in entry.unit
-              ? entry.unit._id
-              : entry.unit;
-          return !configuredUnitIds.has(String(unitId));
-        }),
+        ...(balance?.additionalBalances ?? [])
+          .map((entry) => ({
+            unit: entry.unitId,
+            quantity: fromDecimal(entry.quantity),
+          }))
+          .filter((entry) => {
+            const unitId =
+              entry.unit && typeof entry.unit === 'object' && '_id' in entry.unit
+                ? entry.unit._id
+                : entry.unit;
+            return !configuredUnitIds.has(String(unitId));
+          }),
       ],
     };
   });
@@ -113,7 +116,11 @@ export async function createProduct(
   if (!category) throw new AppError(404, 'Category not found', 'CATEGORY_NOT_FOUND');
   if (!unit) throw new AppError(404, 'Unit not found', 'UNIT_NOT_FOUND');
   if (input.additionalUnitIds.includes(input.unitId)) {
-    throw new AppError(400, 'Default unit cannot also be an additional unit', 'DUPLICATE_PRODUCT_UNIT');
+    throw new AppError(
+      400,
+      'Default unit cannot also be an additional unit',
+      'DUPLICATE_PRODUCT_UNIT',
+    );
   }
   if (additionalUnits.length !== input.additionalUnitIds.length) {
     throw new AppError(404, 'One or more additional units not found or inactive', 'UNIT_NOT_FOUND');
@@ -134,8 +141,11 @@ export async function createProduct(
   if (existingSku) throw new AppError(409, 'SKU already exists', 'DUPLICATE_SKU');
 
   const openingQty = roundQuantity(input.openingStock ?? 0);
+  const additionalOpeningStock = input.additionalOpeningStock
+    .map((entry) => ({ ...entry, quantity: roundQuantity(entry.quantity) }))
+    .filter((entry) => entry.quantity > 0);
 
-  return withTransaction(async (session) => {
+  const created = await withTransaction(async (session) => {
     const [product] = await ProductModel.create(
       [
         {
@@ -174,6 +184,7 @@ export async function createProduct(
         [
           {
             productId: product._id,
+            unitId: input.unitId,
             movementType: 'opening_stock',
             quantity: toDecimal128(openingQty),
             referenceType: 'product',
@@ -186,9 +197,7 @@ export async function createProduct(
         { session },
       );
     }
-    const additionalOpeningStock = input.additionalOpeningStock
-      .map((entry) => ({ ...entry, quantity: roundQuantity(entry.quantity) }))
-      .filter((entry) => entry.quantity > 0);
+
     if (additionalOpeningStock.length > 0) {
       await StockMovementModel.create(
         additionalOpeningStock.map((entry) => ({
@@ -202,7 +211,7 @@ export async function createProduct(
           notes: 'Initial additional-unit opening stock',
           createdBy: actorId,
         })),
-        { session },
+        { session, ordered: true },
       );
     }
 
@@ -226,6 +235,12 @@ export async function createProduct(
       currentStock: openingQty,
     };
   });
+
+  if (openingQty > 0 || additionalOpeningStock.length > 0) {
+    await syncDailyStockPurchaseExpense(new Date(), actorId);
+  }
+
+  return created;
 }
 
 export async function getProductById(id: string) {
@@ -268,7 +283,11 @@ export async function updateProduct(
     ? (input.additionalUnitIds as string[])
     : product.additionalUnitIds.map((unit) => unit.toString());
   if (nextAdditionalUnitIds.includes(nextDefaultUnitId)) {
-    throw new AppError(400, 'Default unit cannot also be an additional unit', 'DUPLICATE_PRODUCT_UNIT');
+    throw new AppError(
+      400,
+      'Default unit cannot also be an additional unit',
+      'DUPLICATE_PRODUCT_UNIT',
+    );
   }
   if (Array.isArray(input.additionalUnitIds)) {
     const additionalUnits = await UnitModel.find({

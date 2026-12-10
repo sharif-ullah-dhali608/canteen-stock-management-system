@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { SearchableSelect } from '@/components/common/SearchableSelect';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { api, getErrorMessage } from '@/lib/api';
 import { PaginatedResponse, Product, Purchase, Supplier, Unit } from '@/types';
@@ -527,33 +528,34 @@ export function PurchasesPage() {
                         <label className="mb-1 block text-[10px] font-bold uppercase text-slate-400 sm:hidden">
                           Product
                         </label>
-                        <select
-                          className="select select-bordered select-xs h-9 w-full rounded-lg bg-white text-xs font-medium focus:border-teal-500 focus:outline-none"
+                        <SearchableSelect
                           value={line.productId}
-                          onChange={(e) => {
-                            const prod = products.find((p) => p._id === e.target.value);
+                          buttonClassName="h-9 rounded-lg text-xs"
+                          placeholder="Select product..."
+                          searchPlaceholder="Search product by name or SKU..."
+                          options={products.map((p) => {
+                            const productUnits = getProductUnits(p)
+                              .map((unit) => unit.symbol)
+                              .join(' / ');
+                            return {
+                              value: p._id,
+                              label: `${p.sku} - ${p.name} (${productUnits})`,
+                              searchText: `${p.sku} ${p.name}`,
+                            };
+                          })}
+                          onChange={(selectedId) => {
+                            const prod = products.find((p) => p._id === selectedId);
                             const copy = [...lines];
                             copy[idx] = {
                               ...copy[idx],
-                              productId: e.target.value,
+                              productId: selectedId,
                               unitId:
                                 prod && typeof prod.unitId === 'object' ? prod.unitId._id : '',
                               unitPrice: prod?.purchasePrice ?? copy[idx].unitPrice,
                             };
                             setLines(copy);
                           }}
-                        >
-                          {products.map((p) => {
-                            const productUnits = getProductUnits(p)
-                              .map((unit) => unit.symbol)
-                              .join(' / ');
-                            return (
-                              <option key={p._id} value={p._id}>
-                                {p.sku} - {p.name} ({productUnits})
-                              </option>
-                            );
-                          })}
-                        </select>
+                        />
                       </div>
 
                       <div className="col-span-1 sm:col-span-2">
