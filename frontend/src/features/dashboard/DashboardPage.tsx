@@ -14,7 +14,6 @@ import {
   Coins,
   Layers,
   PackageX,
-  TrendingUp,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -169,16 +168,6 @@ export function DashboardPage() {
   const totalPeriodNetIncome = useMemo(
     () => chartData.reduce((acc, item) => acc + item.netIncome, 0),
     [chartData],
-  );
-
-  const avgDailyIncome = useMemo(
-    () => (chartData.length > 0 ? totalPeriodIncome / chartData.length : 0),
-    [chartData.length, totalPeriodIncome],
-  );
-
-  const avgDailyNetIncome = useMemo(
-    () => (chartData.length > 0 ? totalPeriodNetIncome / chartData.length : 0),
-    [chartData.length, totalPeriodNetIncome],
   );
 
   const latestStockValue = useMemo(
@@ -529,8 +518,8 @@ export function DashboardPage() {
                     type="button"
                     onClick={() => setRangeDays(days)}
                     className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${active
-                        ? 'bg-teal-600 text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                      ? 'bg-teal-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
                       }`}
                   >
                     {days}D
@@ -592,10 +581,10 @@ export function DashboardPage() {
                       {isHovered && (
                         <div
                           className={`pointer-events-none absolute -top-10 z-30 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-bold text-white shadow-md ${isNearRight
-                              ? 'right-0'
-                              : isNearLeft
-                                ? 'left-0'
-                                : 'left-1/2 -translate-x-1/2'
+                            ? 'right-0'
+                            : isNearLeft
+                              ? 'left-0'
+                              : 'left-1/2 -translate-x-1/2'
                             }`}
                         >
                           {point.label} · Inc: Tk {point.income.toLocaleString()} · Net: Tk{' '}
@@ -607,21 +596,21 @@ export function DashboardPage() {
                         <div
                           style={{ height: `${point.income > 0 ? incPct : 2}%` }}
                           className={`w-1/2 max-w-[14px] rounded-t-md transition-all duration-200 ${point.income > 0
-                              ? isHovered
-                                ? 'bg-teal-700'
-                                : 'bg-teal-400/90'
-                              : 'bg-slate-100'
+                            ? isHovered
+                              ? 'bg-teal-700'
+                              : 'bg-teal-400/90'
+                            : 'bg-slate-100'
                             }`}
                         />
                         <div
                           style={{ height: `${netPositive > 0 ? netPct : 2}%` }}
                           className={`w-1/2 max-w-[14px] rounded-t-md transition-all duration-200 ${point.netIncome > 0
-                              ? isHovered
-                                ? 'bg-emerald-700'
-                                : 'bg-emerald-500'
-                              : point.netIncome < 0
-                                ? 'bg-rose-400'
-                                : 'bg-slate-100'
+                            ? isHovered
+                              ? 'bg-emerald-700'
+                              : 'bg-emerald-500'
+                            : point.netIncome < 0
+                              ? 'bg-rose-400'
+                              : 'bg-slate-100'
                             }`}
                         />
                       </div>
@@ -722,10 +711,10 @@ export function DashboardPage() {
                       {isHovered && (
                         <div
                           className={`pointer-events-none absolute -top-9 z-30 whitespace-nowrap rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-bold text-white shadow-md ${isNearRight
-                              ? 'right-0'
-                              : isNearLeft
-                                ? 'left-0'
-                                : 'left-1/2 -translate-x-1/2'
+                            ? 'right-0'
+                            : isNearLeft
+                              ? 'left-0'
+                              : 'left-1/2 -translate-x-1/2'
                             }`}
                         >
                           {point.label}: Tk {point.stockValue.toLocaleString()}
@@ -736,10 +725,10 @@ export function DashboardPage() {
                         <div
                           style={{ height: `${point.stockValue > 0 ? pct : 2}%` }}
                           className={`w-full max-w-[26px] rounded-t-lg transition-all duration-200 ${point.stockValue > 0
-                              ? isHovered
-                                ? 'bg-emerald-700'
-                                : 'bg-gradient-to-t from-emerald-600 to-emerald-400'
-                              : 'bg-slate-100'
+                            ? isHovered
+                              ? 'bg-emerald-700'
+                              : 'bg-gradient-to-t from-emerald-600 to-emerald-400'
+                            : 'bg-slate-100'
                             }`}
                         />
                       </div>
