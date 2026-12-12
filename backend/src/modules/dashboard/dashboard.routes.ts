@@ -81,31 +81,21 @@ router.get(
     const activeDailyBalance = exactTodayBalance ?? latestBalance;
 
     const balanceMap = new Map(
-      balances.map((balance) => {
-        const defaultQty = fromDecimal(balance.quantity);
-        const additionalQty = (balance.additionalBalances ?? []).reduce(
-          (total, entry) => total + fromDecimal(entry.quantity),
-          0,
-        );
-        const firstPositiveAdditional =
-          (balance.additionalBalances ?? []).find((entry) => fromDecimal(entry.quantity) > 0) ??
-          null;
-
-        return [
-          balance.productId.toString(),
-          {
-            defaultQuantity: defaultQty,
-            additionalQuantity: additionalQty,
-            totalQuantity: defaultQty + additionalQty,
-            firstAdditionalQty: firstPositiveAdditional
-              ? fromDecimal(firstPositiveAdditional.quantity)
-              : 0,
-            hasStock:
-              defaultQty > 0 ||
-              (balance.additionalBalances ?? []).some((entry) => fromDecimal(entry.quantity) > 0),
-          },
-        ];
-      }),
+      balances.map((balance) => [
+        balance.productId.toString(),
+        {
+          defaultQuantity: fromDecimal(balance.quantity),
+          totalQuantity:
+            fromDecimal(balance.quantity) +
+            (balance.additionalBalances ?? []).reduce(
+              (total, entry) => total + fromDecimal(entry.quantity),
+              0,
+            ),
+          hasStock:
+            fromDecimal(balance.quantity) > 0 ||
+            (balance.additionalBalances ?? []).some((entry) => fromDecimal(entry.quantity) > 0),
+        },
+      ]),
     );
 
     let totalStockQuantity = 0;
@@ -116,13 +106,14 @@ router.get(
     for (const p of products) {
       const balance = balanceMap.get(p._id.toString());
       const defaultQuantity = balance?.defaultQuantity ?? 0;
-      const firstAdditionalQty = balance?.firstAdditionalQty ?? 0;
-      const valueQty =
-        defaultQuantity > 0 ? defaultQuantity : firstAdditionalQty > 0 ? firstAdditionalQty : 0;
-
+      const firstAdditional =
+        balances
+          .find((b) => b.productId.toString() === p._id.toString())
+          ?.additionalBalances?.map((e) => fromDecimal(e.quantity))
+          .find((q) => q > 0) ?? 0;
+      const valueQty = defaultQuantity > 0 ? defaultQuantity : firstAdditional;
       totalStockQuantity += balance?.totalQuantity ?? 0;
       totalInventoryValue += valueQty * p.purchasePrice;
-
       if (!balance?.hasStock) outOfStockCount++;
       else if (defaultQuantity > 0 && defaultQuantity <= p.minimumStock) lowStockCount++;
     }
@@ -223,47 +214,46 @@ router.get(
     const otherExpenseByDate = new Map<string, number>();
     for (const exp of expenses) {
       const key = formatLocalDateKey(new Date(exp.createdAt));
+      const expRecord = exp as { referenceType?: string; source?: string };
+      const isAutoStockPurchase =
+        expRecord.referenceType === 'auto_stock_purchase' ||
+        expRecord.source === 'auto_stock_purchase';
+      if (isAutoStockPurchase) continue;
       otherExpenseByDate.set(key, (otherExpenseByDate.get(key) ?? 0) + Number(exp.amount ?? 0));
     }
 
     const stockOutCostByDate = new Map<string, number>();
+    // Track net movement delta per product+unit from startDate onward so we can replay backwards to end-of-day stock
     const deltaByProductUnit = new Map<string, number>();
-    const dayNetDelta = new Map<string, Map<string, number>>();
 
     for (const m of movementsAfterStart) {
-      const mDate = new Date(m.createdAt);
-      const dayKey = formatLocalDateKey(mDate);
       const prodId = String(m.productId);
       const unitId = String(m.unitId);
       const key = `${prodId}::${unitId}`;
       const qty = fromDecimal(m.quantity);
       const prod = productMap.get(prodId);
       const price = Number(prod?.purchasePrice ?? 0);
+      const dayKey = formatLocalDateKey(new Date(m.createdAt));
 
       if (COGS_MOVEMENT_TYPES.has(m.movementType)) {
         stockOutCostByDate.set(dayKey, (stockOutCostByDate.get(dayKey) ?? 0) + qty * price);
       }
 
-      const signedDelta = IN_MOVEMENT_TYPES.has(m.movementType)
-        ? qty
-        : OUT_MOVEMENT_TYPES.has(m.movementType)
-          ? -qty
-          : 0;
-
-      if (signedDelta !== 0) {
-        deltaByProductUnit.set(key, (deltaByProductUnit.get(key) ?? 0) + signedDelta);
-        if (!dayNetDelta.has(dayKey)) dayNetDelta.set(dayKey, new Map());
-        const dMap = dayNetDelta.get(dayKey)!;
-        dMap.set(key, (dMap.get(key) ?? 0) + signedDelta);
+      if (IN_MOVEMENT_TYPES.has(m.movementType)) {
+        deltaByProductUnit.set(key, (deltaByProductUnit.get(key) ?? 0) + qty);
+      } else if (OUT_MOVEMENT_TYPES.has(m.movementType)) {
+        deltaByProductUnit.set(key, (deltaByProductUnit.get(key) ?? 0) - qty);
       }
     }
 
+    // Current stock map per `${productId}::${unitId}`
     const currentQtyByProductUnit = new Map<string, number>();
     for (const bal of currentBalances) {
       const prodId = String(bal.productId);
       const prod = productMap.get(prodId);
       if (!prod) continue;
-      currentQtyByProductUnit.set(`${prodId}::${String(prod.unitId)}`, fromDecimal(bal.quantity));
+      const primaryUnitId = String(prod.unitId);
+      currentQtyByProductUnit.set(`${prodId}::${primaryUnitId}`, fromDecimal(bal.quantity));
 
       for (const addBal of bal.additionalBalances ?? []) {
         const addUnitId = String(
@@ -275,6 +265,7 @@ router.get(
       }
     }
 
+    // Stock at the exact start of `startDate` (before movementsAfterStart)
     const openingQtyByProductUnit = new Map<string, number>();
     const allProductUnitKeys = new Set<string>([
       ...currentQtyByProductUnit.keys(),
@@ -284,6 +275,21 @@ router.get(
       const curr = currentQtyByProductUnit.get(k) ?? 0;
       const delta = deltaByProductUnit.get(k) ?? 0;
       openingQtyByProductUnit.set(k, Math.max(0, curr - delta));
+    }
+
+    // Group movements per dayKey -> `${productId}::${unitId}` delta
+    const dayNetDelta = new Map<string, Map<string, number>>();
+    for (const m of movementsAfterStart) {
+      const dayKey = formatLocalDateKey(new Date(m.createdAt));
+      if (!dayNetDelta.has(dayKey)) dayNetDelta.set(dayKey, new Map());
+      const dayMap = dayNetDelta.get(dayKey)!;
+      const key = `${String(m.productId)}::${String(m.unitId)}`;
+      const qty = fromDecimal(m.quantity);
+      if (IN_MOVEMENT_TYPES.has(m.movementType)) {
+        dayMap.set(key, (dayMap.get(key) ?? 0) + qty);
+      } else if (OUT_MOVEMENT_TYPES.has(m.movementType)) {
+        dayMap.set(key, (dayMap.get(key) ?? 0) - qty);
+      }
     }
 
     const runningQtyByProductUnit = new Map<string, number>(openingQtyByProductUnit);
@@ -300,10 +306,12 @@ router.get(
       let stockValue = 0;
       for (const [k, qty] of runningQtyByProductUnit.entries()) {
         if (qty <= 0) continue;
-        const [prodId] = k.split('::');
+        const [prodId, unitId] = k.split('::');
         const prod = productMap.get(prodId);
         if (!prod) continue;
-        stockValue += qty * Number(prod.purchasePrice ?? 0);
+        const isPrimary = String(prod.unitId) === unitId;
+        const unitPrice = isPrimary ? Number(prod.purchasePrice ?? 0) : 0;
+        stockValue += qty * unitPrice;
       }
 
       const income = roundCurrency(sellByDate.get(dateKey) ?? 0);
