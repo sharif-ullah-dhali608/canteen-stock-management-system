@@ -139,10 +139,7 @@ router.get(
                 : '',
           })),
       ];
-      const totalPositiveQty = allBalances.reduce(
-        (sum, entry) => sum + (entry.quantity > 0 ? entry.quantity : 0),
-        0,
-      );
+      const primaryPositiveQty = Math.max(0, qty);
       return {
         productId: p._id,
         sku: p.sku,
@@ -152,7 +149,7 @@ router.get(
         currentStock: allBalances.map((entry) => `${entry.quantity} ${entry.symbol}`).join(' / '),
         minimumStock: p.minimumStock,
         purchasePrice: p.purchasePrice,
-        stockValue: roundCurrency(totalPositiveQty * p.purchasePrice),
+        stockValue: roundCurrency(primaryPositiveQty * p.purchasePrice),
         status:
           allBalances.every((entry) => entry.quantity <= 0)
             ? 'out_of_stock'
@@ -181,11 +178,7 @@ router.get(
     const items = products.map((p) => {
       const balance = balanceMap.get(p._id.toString());
       const qty = balance ? fromDecimal(balance.quantity) : 0;
-      const additionalPositiveQty = (balance?.additionalBalances ?? []).reduce(
-        (sum, e) => sum + Math.max(0, fromDecimal(e.quantity)),
-        0,
-      );
-      const valueQty = Math.max(0, qty) + additionalPositiveQty;
+      const valueQty = Math.max(0, qty);
       const val = roundCurrency(valueQty * p.purchasePrice);
       totalUnits += valueQty;
       totalValue += val;
@@ -265,14 +258,10 @@ router.get(
       sellByDate.set(db.date, (sellByDate.get(db.date) ?? 0) + Number(db.totalSell ?? 0));
     }
 
+    // ExpenseModel-এর সব খরচ (Stock-In অটো খরচসহ) Other Expenses হিসেবে গণনা হবে
     const otherExpenseByDate = new Map<string, number>();
     for (const exp of expenses) {
       const key = formatLocalDateKey(new Date(exp.createdAt));
-      const expRecord = exp as { referenceType?: string; source?: string };
-      const isAutoStockPurchase =
-        expRecord.referenceType === 'auto_stock_purchase' ||
-        expRecord.source === 'auto_stock_purchase';
-      if (isAutoStockPurchase) continue;
       otherExpenseByDate.set(key, (otherExpenseByDate.get(key) ?? 0) + Number(exp.amount ?? 0));
     }
 
@@ -288,7 +277,8 @@ router.get(
       const puKey = `${prodId}::${unitId}`;
       const qty = fromDecimal(m.quantity);
       const prod = productMap.get(prodId);
-      const price = Number(prod?.purchasePrice ?? 0);
+      const isPrimary = prod ? String(prod.unitId) === unitId : false;
+      const price = isPrimary ? Number(prod?.purchasePrice ?? 0) : 0;
 
       if (mDate <= endDate && COGS_MOVEMENT_TYPES.has(m.movementType)) {
         stockOutCostByDate.set(dayKey, (stockOutCostByDate.get(dayKey) ?? 0) + qty * price);
@@ -347,12 +337,15 @@ router.get(
         }
       }
 
+      // Stock Value শুধু প্রাইমারি ইউনিট ও প্রোডাক্টের purchasePrice অনুযায়ী হিসাব হবে
       let stockValue = 0;
       for (const [puKey, qty] of runningQty.entries()) {
         if (qty <= 0) continue;
-        const [prodId] = puKey.split('::');
+        const [prodId, unitId] = puKey.split('::');
         const prod = productMap.get(prodId);
         if (!prod) continue;
+        const isPrimary = String(prod.unitId) === unitId;
+        if (!isPrimary) continue;
         stockValue += qty * Number(prod.purchasePrice ?? 0);
       }
 
