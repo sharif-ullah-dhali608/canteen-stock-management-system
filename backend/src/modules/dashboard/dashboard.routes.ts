@@ -81,21 +81,31 @@ router.get(
     const activeDailyBalance = exactTodayBalance ?? latestBalance;
 
     const balanceMap = new Map(
-      balances.map((balance) => [
-        balance.productId.toString(),
-        {
-          defaultQuantity: fromDecimal(balance.quantity),
-          totalQuantity:
-            fromDecimal(balance.quantity) +
-            (balance.additionalBalances ?? []).reduce(
-              (total, entry) => total + fromDecimal(entry.quantity),
-              0,
-            ),
-          hasStock:
-            fromDecimal(balance.quantity) > 0 ||
-            (balance.additionalBalances ?? []).some((entry) => fromDecimal(entry.quantity) > 0),
-        },
-      ]),
+      balances.map((balance) => {
+        const defaultQty = fromDecimal(balance.quantity);
+        const additionalQty = (balance.additionalBalances ?? []).reduce(
+          (total, entry) => total + fromDecimal(entry.quantity),
+          0,
+        );
+        const firstPositiveAdditional =
+          (balance.additionalBalances ?? []).find((entry) => fromDecimal(entry.quantity) > 0) ??
+          null;
+
+        return [
+          balance.productId.toString(),
+          {
+            defaultQuantity: defaultQty,
+            additionalQuantity: additionalQty,
+            totalQuantity: defaultQty + additionalQty,
+            firstAdditionalQty: firstPositiveAdditional
+              ? fromDecimal(firstPositiveAdditional.quantity)
+              : 0,
+            hasStock:
+              defaultQty > 0 ||
+              (balance.additionalBalances ?? []).some((entry) => fromDecimal(entry.quantity) > 0),
+          },
+        ];
+      }),
     );
 
     let totalStockQuantity = 0;
@@ -106,9 +116,13 @@ router.get(
     for (const p of products) {
       const balance = balanceMap.get(p._id.toString());
       const defaultQuantity = balance?.defaultQuantity ?? 0;
-      const valueQty = Math.max(0, defaultQuantity);
+      const firstAdditionalQty = balance?.firstAdditionalQty ?? 0;
+      const valueQty =
+        defaultQuantity > 0 ? defaultQuantity : firstAdditionalQty > 0 ? firstAdditionalQty : 0;
+
       totalStockQuantity += balance?.totalQuantity ?? 0;
       totalInventoryValue += valueQty * p.purchasePrice;
+
       if (!balance?.hasStock) outOfStockCount++;
       else if (defaultQuantity > 0 && defaultQuantity <= p.minimumStock) lowStockCount++;
     }
@@ -206,7 +220,6 @@ router.get(
       sellByDate.set(db.date, currentSell + Number(db.totalSell ?? 0));
     }
 
-    // ExpenseModel-এর সব খরচ (Stock-In অটো খরচসহ) Other Expenses হিসেবে গণনা হবে
     const otherExpenseByDate = new Map<string, number>();
     for (const exp of expenses) {
       const key = formatLocalDateKey(new Date(exp.createdAt));
@@ -225,8 +238,7 @@ router.get(
       const key = `${prodId}::${unitId}`;
       const qty = fromDecimal(m.quantity);
       const prod = productMap.get(prodId);
-      const isPrimary = prod ? String(prod.unitId) === unitId : false;
-      const price = isPrimary ? Number(prod?.purchasePrice ?? 0) : 0;
+      const price = Number(prod?.purchasePrice ?? 0);
 
       if (COGS_MOVEMENT_TYPES.has(m.movementType)) {
         stockOutCostByDate.set(dayKey, (stockOutCostByDate.get(dayKey) ?? 0) + qty * price);
@@ -251,8 +263,7 @@ router.get(
       const prodId = String(bal.productId);
       const prod = productMap.get(prodId);
       if (!prod) continue;
-      const primaryUnitId = String(prod.unitId);
-      currentQtyByProductUnit.set(`${prodId}::${primaryUnitId}`, fromDecimal(bal.quantity));
+      currentQtyByProductUnit.set(`${prodId}::${String(prod.unitId)}`, fromDecimal(bal.quantity));
 
       for (const addBal of bal.additionalBalances ?? []) {
         const addUnitId = String(
@@ -286,15 +297,12 @@ router.get(
         }
       }
 
-      // Stock Value শুধু প্রাইমারি ইউনিট ও প্রোডাক্টের purchasePrice অনুযায়ী হিসাব হবে
       let stockValue = 0;
       for (const [k, qty] of runningQtyByProductUnit.entries()) {
         if (qty <= 0) continue;
-        const [prodId, unitId] = k.split('::');
+        const [prodId] = k.split('::');
         const prod = productMap.get(prodId);
         if (!prod) continue;
-        const isPrimary = String(prod.unitId) === unitId;
-        if (!isPrimary) continue;
         stockValue += qty * Number(prod.purchasePrice ?? 0);
       }
 
