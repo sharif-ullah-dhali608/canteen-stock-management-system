@@ -203,6 +203,12 @@ export async function getStockByProduct(productId: string) {
   };
 }
 
+function parseEntryDate(entryDate?: string): Date {
+  if (!entryDate) return new Date();
+  const [y, m, d] = entryDate.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1, 12, 0, 0, 0);
+}
+
 export async function recordStockIn(
   input: {
     productId: string;
@@ -212,6 +218,7 @@ export async function recordStockIn(
     reason: string;
     reference?: string;
     notes?: string;
+    entryDate?: string;
     idempotencyKey?: string;
   },
   actorId: string,
@@ -228,6 +235,7 @@ export async function recordStockIn(
   const unit = await UnitModel.findOne({ _id: unitId, status: 'active' }).lean();
   if (!unit) throw new AppError(404, 'Active unit not found', 'UNIT_NOT_FOUND');
 
+  const movementDate = parseEntryDate(input.entryDate);
   const result = await withTransaction(async (session) => {
     const isPrimaryUnit = product.unitId.toString() === unitId;
     const isAdditionalUnit = (product.additionalUnitIds ?? []).some(
@@ -304,6 +312,7 @@ export async function recordStockIn(
             : input.notes ?? '',
           idempotencyKey: input.idempotencyKey,
           createdBy: actorId,
+          createdAt: movementDate,
         },
       ],
       { session },
@@ -339,7 +348,7 @@ export async function recordStockIn(
     };
   });
 
-  await syncDailyStockPurchaseExpense(new Date(), actorId);
+  await syncDailyStockPurchaseExpense(movementDate, actorId);
   return result;
 }
 
@@ -361,6 +370,7 @@ export async function recordStockOut(
     reference?: string;
     notes?: string;
     imageUrl?: string;
+    entryDate?: string;
     idempotencyKey?: string;
   },
   actorId: string,
@@ -429,6 +439,7 @@ export async function recordStockOut(
           imageUrl: input.imageUrl ?? '',
           idempotencyKey: input.idempotencyKey,
           createdBy: actorId,
+          createdAt: parseEntryDate(input.entryDate),
         },
       ],
       { session },

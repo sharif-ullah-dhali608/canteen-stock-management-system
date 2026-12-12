@@ -51,6 +51,7 @@ export function ProductsPage() {
   const [successMsg, setSuccessMsg] = useState('');
   const [primaryAddQty, setPrimaryAddQty] = useState<number>(0);
   const [additionalQuantities, setAdditionalQuantities] = useState<Record<string, number>>({});
+  const [dirtyStockUnits, setDirtyStockUnits] = useState<Record<string, boolean>>({});
 
   const { data: productsData, isLoading } = useQuery({
     queryKey: ['products', search, categoryId],
@@ -135,6 +136,7 @@ export function ProductsPage() {
 
         let completedEntries = 0;
         for (const entry of unitTargets) {
+          if (!dirtyStockUnits[entry.unitId]) continue;
           const currentQty = getCurrentUnitQty(entry.unitId);
           const diff = Number((entry.targetQty - currentQty).toFixed(4));
           if (diff === 0) continue;
@@ -185,6 +187,7 @@ export function ProductsPage() {
       setEditing(null);
       setPrimaryAddQty(0);
       setAdditionalQuantities({});
+      setDirtyStockUnits({});
       setErrorMsg('');
       reset();
     },
@@ -211,6 +214,7 @@ export function ProductsPage() {
     setErrorMsg('');
     setPrimaryAddQty(0);
     setAdditionalQuantities({});
+    setDirtyStockUnits({});
     reset({
       sku: '',
       name: '',
@@ -246,6 +250,7 @@ export function ProductsPage() {
 
     setPrimaryAddQty(initialPrimaryQty);
     setAdditionalQuantities(initialAdditionalQuantities);
+    setDirtyStockUnits({});
     reset({
       sku: p.sku,
       name: p.name,
@@ -612,12 +617,21 @@ export function ProductsPage() {
                       className="select select-bordered select-sm h-10 w-full rounded-xl text-sm font-medium focus:border-teal-500 focus:outline-none"
                       {...register('unitId', {
                         onChange: (event) => {
+                          const newPrimaryId = event.target.value;
                           setValue(
                             'additionalUnitIds',
                             (watch('additionalUnitIds') ?? []).filter(
-                              (id) => id !== event.target.value,
+                              (id) => id !== newPrimaryId,
                             ),
                           );
+                          if (editing) {
+                            const existingBal = editing.balances?.find((b) => {
+                              const bid =
+                                b.unit && typeof b.unit === 'object' ? b.unit._id : b.unit;
+                              return bid === newPrimaryId;
+                            });
+                            setPrimaryAddQty(existingBal?.quantity ?? 0);
+                          }
                         },
                       })}
                     >
@@ -676,7 +690,13 @@ export function ProductsPage() {
                               step="0.01"
                               className="input input-bordered input-sm h-9 w-full rounded-xl bg-white text-sm font-semibold focus:border-teal-500 focus:outline-none"
                               value={primaryAddQty}
-                              onChange={(event) => setPrimaryAddQty(Number(event.target.value))}
+                              onChange={(event) => {
+                                setPrimaryAddQty(Number(event.target.value));
+                                setDirtyStockUnits((prev) => ({
+                                  ...prev,
+                                  [primaryUnit._id]: true,
+                                }));
+                              }}
                             />
                           </div>
                         );
@@ -695,12 +715,16 @@ export function ProductsPage() {
                               step="0.01"
                               className="input input-bordered input-sm h-9 w-full rounded-xl bg-white text-sm font-semibold focus:border-teal-500 focus:outline-none"
                               value={additionalQuantities[unitId] ?? 0}
-                              onChange={(event) =>
+                              onChange={(event) => {
                                 setAdditionalQuantities({
                                   ...additionalQuantities,
                                   [unitId]: Number(event.target.value),
-                                })
-                              }
+                                });
+                                setDirtyStockUnits((prev) => ({
+                                  ...prev,
+                                  [unitId]: true,
+                                }));
+                              }}
                             />
                           </div>
                         );

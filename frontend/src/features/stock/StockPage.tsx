@@ -51,6 +51,7 @@ export function StockPage() {
   const [unitId, setUnitId] = useState('');
   const [quantity, setQuantity] = useState(1);
   const [unitPrice, setUnitPrice] = useState(0);
+  const [entryDate, setEntryDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -173,6 +174,7 @@ export function StockPage() {
         ...(modalMode === 'in' ? { unitPrice } : {}),
         reason,
         notes,
+        entryDate: entryDate || undefined,
         ...(modalMode === 'out' ? { movementType } : {}),
       });
     },
@@ -206,6 +208,7 @@ export function StockPage() {
     );
     setQuantity(1);
     setUnitPrice(initialProduct?.purchasePrice ?? 0);
+    setEntryDate(new Date().toISOString().split('T')[0]);
     setReason(mode === 'in' ? STOCK_IN_REASONS[0] : STOCK_OUT_REASONS[0]);
     setNotes('');
   };
@@ -756,21 +759,35 @@ export function StockPage() {
                 </div>
               )}
 
-              <div>
-                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-600">
-                  Reason <span className="text-rose-500">*</span>
-                </label>
-                <select
-                  className="select select-bordered select-sm h-10 w-full rounded-xl text-sm font-medium focus:border-teal-500 focus:outline-none"
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                >
-                  {(modalMode === 'in' ? STOCK_IN_REASONS : STOCK_OUT_REASONS).map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-600">
+                    Reason <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    className="select select-bordered select-sm h-10 w-full rounded-xl text-sm font-medium focus:border-teal-500 focus:outline-none"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                  >
+                    {(modalMode === 'in' ? STOCK_IN_REASONS : STOCK_OUT_REASONS).map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-600">
+                    Entry Date
+                  </label>
+                  <input
+                    type="date"
+                    className="input input-bordered input-sm h-10 w-full rounded-xl text-sm font-medium focus:border-teal-500 focus:outline-none"
+                    value={entryDate}
+                    onChange={(e) => setEntryDate(e.target.value)}
+                  />
+                </div>
               </div>
 
               <div>

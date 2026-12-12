@@ -41,6 +41,7 @@ function formatColumnHeader(key: string) {
   if (key === 'supplierId') return 'Supplier';
   if (key === 'userId' || key === 'createdBy') return 'User';
   if (key === 'stockOutCost') return 'Stock-Out Cost (COGS)';
+  if (key === 'stockInExpenses') return 'Stock-In Expenses';
   if (key === 'otherExpenses') return 'Other Expenses';
   if (key === 'netIncome') return 'Net Income';
   if (key === 'stockValue') return 'Stock Value';

@@ -17,6 +17,7 @@ export function AddExpensePage() {
   const [categoryId, setCategoryId] = useState('');
   const [amount, setAmount] = useState('');
   const [referenceNo, setReferenceNo] = useState(createReferenceNo);
+  const [entryDate, setEntryDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [note, setNote] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
@@ -43,6 +44,7 @@ export function AddExpensePage() {
         amount: Number(amount),
         referenceNo,
         note,
+        entryDate: entryDate || undefined,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['expenses'] });
@@ -93,6 +95,18 @@ export function AddExpensePage() {
         )}
 
         <div className="space-y-5">
+          <label className="form-control">
+            <span className="label pb-1 text-xs font-bold uppercase tracking-wide text-slate-600">
+              Expense Date
+            </span>
+            <input
+              type="date"
+              className="input input-bordered w-full"
+              value={entryDate}
+              onChange={(event) => setEntryDate(event.target.value)}
+            />
+          </label>
+
           <label className="form-control">
             <span className="label pb-1 text-xs font-bold uppercase tracking-wide text-slate-600">
               Expense Title <span className="text-error">*</span>

@@ -83,6 +83,7 @@ export async function createExpense(
     amount: number;
     referenceNo?: string;
     note?: string;
+    entryDate?: string;
   },
   actorId: string,
   requestReference?: string,
@@ -95,6 +96,12 @@ export async function createExpense(
     throw new AppError(400, 'Select an active expense category', 'INVALID_EXPENSE_CATEGORY');
   }
 
+  let createdAt: Date | undefined;
+  if (input.entryDate) {
+    const [y, m, d] = input.entryDate.split('-').map(Number);
+    createdAt = new Date(y, (m || 1) - 1, d || 1, 12, 0, 0, 0);
+  }
+
   const expense = await ExpenseModel.create({
     title: input.title,
     categoryId: input.categoryId,
@@ -102,6 +109,7 @@ export async function createExpense(
     referenceNo: input.referenceNo || generateExpenseReference(),
     note: input.note ?? '',
     createdBy: actorId,
+    ...(createdAt ? { createdAt } : {}),
   });
 
   await recordAuditLog({

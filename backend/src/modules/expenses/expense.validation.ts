@@ -17,4 +17,5 @@ export const createExpenseSchema = z.object({
   amount: z.coerce.number().finite().positive().max(1_000_000_000),
   referenceNo: z.string().max(60).trim().optional(),
   note: z.string().max(1000).trim().optional().default(''),
+  entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
